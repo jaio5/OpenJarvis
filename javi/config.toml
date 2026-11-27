@@ -6,7 +6,9 @@
 default = "ollama"
 
 [engine.ollama]
-host = "http://localhost:11434"
+# 127.0.0.1 y no "localhost": en este PC "localhost" puede llegar a otro
+# Ollama (WSL/Docker) con otros modelos.
+host = "http://127.0.0.1:11434"
 
 [intelligence]
 default_model = "{{GENERAL}}"
