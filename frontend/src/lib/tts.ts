@@ -120,6 +120,15 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       objectUrl = url;
       const el = new Audio(url);
       audio = el;
+      // Fork de Javi: salida predeterminada de Windows de forma explícita.
+      const sinkable = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+      if (typeof sinkable.setSinkId === 'function') {
+        try {
+          await sinkable.setSinkId('default');
+        } catch {
+          /* el navegador elige la salida por defecto */
+        }
+      }
 
       el.onended = () => {
         if (mine !== token) return;

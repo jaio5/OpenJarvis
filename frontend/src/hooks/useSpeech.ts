@@ -27,7 +27,16 @@ export function useSpeech() {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Fork de Javi: el micrófono predeterminado de Windows ("default"), no
+      // el de comunicaciones; si no existe ese id, cualquier micrófono.
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: 'default' } },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
       streamRef.current = stream;
 
       const recorder = new MediaRecorder(stream);
