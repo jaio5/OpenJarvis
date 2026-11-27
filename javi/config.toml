@@ -20,6 +20,7 @@ context_from_memory = true
 
 [server]
 agent = "orchestrator"
+port = 8765  # el 8000 lo usa el túnel de Coolify
 
 [tools]
 # Todo lo que Jarvis puede hacer. Quita lo que no quieras que use.
