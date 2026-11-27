@@ -379,3 +379,13 @@ def written_sidecar(sidecar_path: Path, sample_sidecar_payload: dict) -> Path:
     """A written mining sidecar JSON file; returns the path."""
     sidecar_path.write_text(json.dumps(sample_sidecar_payload))
     return sidecar_path
+
+
+@pytest.fixture(autouse=True)
+def _reset_default_confirm_callback():
+    """Fork de Javi: create_app() registra el confirmador de la campana; que no
+    se filtre de un test a otro."""
+    yield
+    from openjarvis.tools._stubs import set_default_confirm_callback
+
+    set_default_confirm_callback(None)

@@ -63,6 +63,8 @@ class FileWriteTool(BaseTool):
                 "required": ["path", "content"],
             },
             category="filesystem",
+            # Fork de Javi: escribir o modificar archivos pasa por la campana.
+            requires_confirmation=True,
             required_capabilities=["file:write"],
         )
 

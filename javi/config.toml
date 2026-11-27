@@ -31,6 +31,11 @@ enabled = "think,calculator,web_search,http_request,browser_navigate,browser_cli
 [tools.browser]
 headless = false
 
+[security]
+# Dónde puede leer y escribir archivos. El primero es su carpeta de trabajo:
+# un nombre suelto como "notas.txt" se guarda ahí, no en el código de la app.
+allowed_dirs = ["~/Documents/Artemisa", "~"]
+
 [speech]
 backend = "faster-whisper"
 model = "small"          # tiny/base/small/medium/large-v3: más grande = entiende mejor, más lento

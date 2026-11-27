@@ -205,6 +205,8 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
 
     # ------------------------------------------------------------------ 5
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+    # Carpeta de trabajo de Artemisa para los archivos que cree.
+    New-Item -ItemType Directory -Force -Path (Join-Path $HOME 'Documents\Artemisa') | Out-Null
     # Copia de seguridad de la configuración anterior: solo se guarda la
     # última (*.anterior), para no ir acumulando archivos en cada actualización.
     foreach ($f in 'config.toml', 'SOUL.md', 'model_roles.toml') {
