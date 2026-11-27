@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
+from openjarvis.server import auto_model
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -155,12 +156,38 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+async def _resolve_auto_model(request: Request, request_body) -> str:
+    """Pick a concrete model for ``model="auto"`` (see ``auto_model``)."""
+    query = ""
+    for m in reversed(request_body.messages):
+        if m.role == "user" and m.content:
+            query = m.content if isinstance(m.content, str) else str(m.content)
+            break
+    engine = request.app.state.engine
+    try:
+        installed = await asyncio.to_thread(engine.list_models)
+    except Exception:
+        logging.getLogger("openjarvis.server").warning(
+            "auto: no se pudo listar modelos", exc_info=True
+        )
+        installed = []
+    fallback = getattr(request.app.state, "model", "") or ""
+    chosen, role = auto_model.pick_model(query, list(installed), fallback=fallback)
+    logging.getLogger("openjarvis.server").info(
+        "auto: rol=%s -> modelo=%s", role, chosen
+    )
+    return chosen or fallback
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
+    if model == auto_model.AUTO_MODEL_ID:
+        model = await _resolve_auto_model(request, request_body)
+        request_body.model = model
     use_server_agent = (
         agent is not None
         and not request_body.tools
@@ -1208,6 +1235,11 @@ async def list_models(request: Request) -> ModelListResponse:
     active_model = getattr(request.app.state, "model", "")
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
+    # Fork de Javi: "auto" elige el modelo según la tarea (auto_model.py).
+    if auto_model.is_enabled():
+        model_ids = [auto_model.AUTO_MODEL_ID] + [
+            m for m in model_ids if m != auto_model.AUTO_MODEL_ID
+        ]
 
     return ModelListResponse(
         data=[

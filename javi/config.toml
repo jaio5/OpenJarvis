@@ -1,0 +1,42 @@
+# Configuración de Jarvis (fork de Javi). setup-javi.ps1 la copia a
+# %USERPROFILE%\.openjarvis\config.toml y rellena los modelos según tu GPU.
+# Los modelos por tarea se cambian en model_roles.toml (misma carpeta).
+
+[engine]
+default = "ollama"
+
+[engine.ollama]
+host = "http://localhost:11434"
+
+[intelligence]
+default_model = "{{GENERAL}}"
+fallback_model = "{{FAST}}"
+temperature = 0.4
+
+[agent]
+default_agent = "orchestrator"
+max_turns = 20
+context_from_memory = true
+
+[server]
+agent = "orchestrator"
+
+[tools]
+# Todo lo que Jarvis puede hacer. Quita lo que no quieras que use.
+enabled = "think,calculator,web_search,http_request,browser_navigate,browser_click,browser_type,browser_extract,browser_screenshot,browser_axtree,file_read,file_write,shell_exec,memory_manage,desktop_screenshot,desktop_windows,desktop_focus,desktop_elements,desktop_click,desktop_type,desktop_keys,desktop_scroll,desktop_open"
+
+[tools.browser]
+headless = false
+
+[speech]
+backend = "faster-whisper"
+model = "small"          # tiny/base/small/medium/large-v3: más grande = entiende mejor, más lento
+language = "es"
+device = "auto"
+tts_backend = "kokoro"
+voice_id = "em_alex"     # voz masculina en español de Kokoro
+voice_speed = 0.85       # más pausada
+
+[system_prompt]
+include_current_time = true
+timezone = "Europe/Madrid"

@@ -114,7 +114,7 @@ interface Settings {
 
 function loadSettings(): Settings {
   const defaults: Settings = {
-    theme: 'system',
+    theme: 'dark',
     apiUrl: '',
     apiKey: '',
     fontSize: 'default',
@@ -122,9 +122,10 @@ function loadSettings(): Settings {
     defaultAgent: '',
     temperature: 0.7,
     maxTokens: 4096,
-    speechEnabled: false,
-    voiceOutputEnabled: false,
-    voiceAutoplay: false,
+    // Fork de Javi: voz activada de serie (micro, lectura y autolectura).
+    speechEnabled: true,
+    voiceOutputEnabled: true,
+    voiceAutoplay: true,
     timeZone: '',
   };
   try {

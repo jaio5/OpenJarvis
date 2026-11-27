@@ -8,8 +8,16 @@ import App from './App';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
+import './styles/corpo-theme.css';
 
 function applyTheme() {
+  // Tema corpo (fork de Javi): activo salvo que se desactive a mano.
+  try {
+    if (localStorage.getItem('jarvis-corpo') !== 'off') {
+      document.documentElement.classList.add('corpo', 'dark');
+      return;
+    }
+  } catch { /* storage unavailable */ }
   try {
     const raw = localStorage.getItem('openjarvis-settings');
     const settings = raw ? JSON.parse(raw) : {};

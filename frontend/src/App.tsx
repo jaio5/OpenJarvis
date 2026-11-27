@@ -52,6 +52,10 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'light');
+    if (root.classList.contains('corpo')) {
+      root.classList.add('dark');
+      return;
+    }
     if (settings.theme === 'dark') root.classList.add('dark');
     else if (settings.theme === 'light') root.classList.add('light');
   }, [settings.theme]);

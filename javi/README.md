@@ -1,0 +1,49 @@
+# Jarvis — fork de Javi
+
+Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis) añade:
+
+| Qué | Dónde |
+| --- | --- |
+| Tema corporativo cyberpunk (negro y rojo, Rajdhani + Share Tech Mono) | `frontend/src/styles/corpo-theme.css` |
+| Modelo `auto`: elige modelo según la tarea (código, razonar, visión, rápido, general) | `src/openjarvis/server/auto_model.py` |
+| Control del escritorio: capturas, ventanas, clic, teclado, abrir apps | `src/openjarvis/tools/desktop_control.py` |
+| Navegador visible por defecto | `src/openjarvis/tools/browser.py` |
+| Voz activada de serie (micro, lectura y autolectura) | `frontend/src/lib/store.ts` |
+| App "Jarvis" independiente de la oficial, sin autoactualizar desde el original | `frontend/src-tauri/tauri.conf.json` |
+| Configuración, personalidad e instalador | `javi/` |
+
+## Instalar
+
+En PowerShell (sin administrador):
+
+```powershell
+irm https://raw.githubusercontent.com/jaio5/OpenJarvis/main/javi/setup-javi.ps1 | iex
+```
+
+Deja el código en `%USERPROFILE%\Projects\OpenJarvis`, la configuración en
+`%USERPROFILE%\.openjarvis` y un acceso directo **Jarvis** en el escritorio.
+
+## Ajustes del día a día
+
+- **Modelos por tarea:** `%USERPROFILE%\.openjarvis\model_roles.toml`. Se relee al guardar.
+- **Descargar modelos nuevos:** desde la app (ajustes de modelos) o en una terminal:
+  - Ollama: `ollama pull deepseek-r1:14b`, `ollama pull glm4:9b`, `ollama pull qwen3:30b`…
+  - Hugging Face (GGUF cuantizado): `ollama pull hf.co/bartowski/Qwen2.5-Coder-14B-Instruct-GGUF:Q4_K_M`
+  - Ojo: los modelos sin "tool calling" (p. ej. `deepseek-r1`) sirven para pensar pero no para controlar el PC.
+- **Personalidad:** `%USERPROFILE%\.openjarvis\SOUL.md`.
+- **Voz:** `[speech]` en `config.toml` (`voice_id`, `voice_speed`, modelo de Whisper).
+- **Que no pida confirmación al hacer clic o escribir:** variable de entorno `JARVIS_DESKTOP_CONFIRM=0`.
+  Los comandos de shell siguen pidiendo permiso.
+- **Navegador invisible:** `JARVIS_BROWSER_HEADLESS=1`.
+- **Quitar el tema:** en la consola de la app, `localStorage.setItem('jarvis-corpo','off')`.
+
+## Desarrollar
+
+```powershell
+cd $HOME\Projects\OpenJarvis
+uv run jarvis serve                 # backend
+cd frontend; npx npm@11.19.0 run dev  # interfaz con recarga en caliente (http://localhost:5173)
+npx npm@11.19.0 run tauri -- build --bundles nsis   # recompilar la app
+```
+
+Traer novedades del original: `git fetch upstream && git merge upstream/main`.

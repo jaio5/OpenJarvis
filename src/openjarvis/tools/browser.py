@@ -30,7 +30,12 @@ class _BrowserSession:
                 "playwright not installed. Install with: uv sync --extra browser"
             )
         self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(headless=True)
+        # Fork de Javi: navegador visible por defecto para ver lo que hace
+        # Jarvis. JARVIS_BROWSER_HEADLESS=1 lo vuelve invisible.
+        import os
+
+        headless = os.environ.get("JARVIS_BROWSER_HEADLESS", "0") in ("1", "true")
+        self._browser = self._playwright.chromium.launch(headless=headless)
         self._page = self._browser.new_page()
 
     @property

@@ -1,0 +1,215 @@
+/*
+ * Tema "corpo" de Jarvis (fork de Javi).
+ * Estética corporativa cyberpunk: negro, rojo, esquinas cortadas,
+ * tipografía técnica y líneas de escaneo. Se activa con la clase
+ * `corpo` en <html> (ver main.tsx). Para desactivarlo:
+ *   localStorage.setItem('jarvis-corpo', 'off')
+ */
+@import '@fontsource/rajdhani/400.css';
+@import '@fontsource/rajdhani/500.css';
+@import '@fontsource/rajdhani/600.css';
+@import '@fontsource/rajdhani/700.css';
+@import '@fontsource/share-tech-mono/400.css';
+
+html.corpo,
+html.corpo.dark,
+html.corpo.light {
+  --corpo-red: #ff2a2a;
+  --corpo-red-hot: #ff5252;
+  --corpo-red-dim: #3a0d10;
+  --corpo-red-wash: rgba(255, 42, 42, 0.08);
+
+  --color-bg: #050607;
+  --color-bg-secondary: #0b0c0e;
+  --color-bg-tertiary: #121316;
+  --color-surface: #0b0c0e;
+  --color-sidebar: rgba(6, 7, 8, 0.94);
+  --color-border: rgba(255, 42, 42, 0.22);
+  --color-border-subtle: rgba(255, 42, 42, 0.1);
+
+  --color-text: #ece8e4;
+  --color-text-secondary: #9a948e;
+  --color-text-tertiary: #615c57;
+  --color-text-inverse: #050607;
+
+  --color-accent: var(--corpo-red);
+  --color-accent-hover: var(--corpo-red-hot);
+  --color-accent-subtle: var(--corpo-red-wash);
+  --color-accent-glow: rgba(255, 42, 42, 0.35);
+  --color-accent-blue-subtle: var(--corpo-red-wash);
+  --color-accent-amber: #e8b04a;
+  --color-accent-purple: #ff6b6b;
+  --color-accent-purple-subtle: var(--corpo-red-wash);
+
+  --color-success: #4fd18b;
+  --color-warning: #e8b04a;
+  --color-error: #ff3b3b;
+
+  --color-code-bg: #0a0405;
+  --color-input-bg: #080809;
+  --color-input-border: rgba(255, 42, 42, 0.3);
+
+  --color-user-bubble: #121316;
+  --color-user-bubble-text: #ece8e4;
+  --color-on-accent: #050607;
+  --color-disabled-bg: #151618;
+
+  --shadow-sm: none;
+  --shadow-md: 0 0 0 1px rgba(255, 42, 42, 0.12);
+  --shadow-lg: 0 0 0 1px rgba(255, 42, 42, 0.18), 0 20px 40px -20px #000;
+
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius: 0;
+
+  --font-display: 'Rajdhani', 'Share Tech Mono', system-ui, sans-serif;
+  --font-hud: 'Share Tech Mono', ui-monospace, monospace;
+
+  /* shadcn tokens */
+  --background: #050607;
+  --foreground: #ece8e4;
+  --card: #0b0c0e;
+  --card-foreground: #ece8e4;
+  --popover: #0b0c0e;
+  --popover-foreground: #ece8e4;
+  --primary: var(--corpo-red);
+  --primary-foreground: #050607;
+  --secondary: #121316;
+  --secondary-foreground: #ece8e4;
+  --muted: #121316;
+  --muted-foreground: #9a948e;
+  --accent: #1a0608;
+  --accent-foreground: #ece8e4;
+  --destructive: #ff3b3b;
+  --border: rgba(255, 42, 42, 0.22);
+  --input: rgba(255, 42, 42, 0.3);
+  --ring: var(--corpo-red);
+  --sidebar: #060708;
+  --sidebar-foreground: #ece8e4;
+  --sidebar-primary: var(--corpo-red);
+  --sidebar-primary-foreground: #050607;
+  --sidebar-accent: #1a0608;
+  --sidebar-accent-foreground: #ece8e4;
+  --sidebar-border: rgba(255, 42, 42, 0.22);
+  --sidebar-ring: var(--corpo-red);
+
+  color-scheme: dark;
+}
+
+html.corpo body {
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 15.5px;
+  letter-spacing: 0.02em;
+}
+
+/* Líneas de escaneo sobre toda la app (no bloquean clics). */
+html.corpo body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.022) 0 1px,
+    transparent 1px 3px
+  );
+}
+
+/* Titulares y etiquetas: mayúsculas espaciadas. */
+html.corpo h1,
+html.corpo h2,
+html.corpo h3,
+html.corpo h4,
+html.corpo label,
+html.corpo th,
+html.corpo [role='tab'],
+html.corpo nav a,
+html.corpo nav button {
+  font-family: 'Rajdhani', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+}
+
+html.corpo code,
+html.corpo pre,
+html.corpo kbd,
+html.corpo samp,
+html.corpo .font-mono,
+html.corpo .hljs {
+  font-family: 'Share Tech Mono', ui-monospace, monospace !important;
+  letter-spacing: 0;
+}
+
+/* Todo recto: sin esquinas redondeadas salvo círculos explícitos. */
+html.corpo *:not(.rounded-full):not([class*='rounded-full']) {
+  border-radius: 0 !important;
+}
+
+/* Esquinas cortadas en paneles, tarjetas, diálogos y bloques de código. */
+html.corpo .hud-panel,
+html.corpo [role='dialog'],
+html.corpo .code-block-wrapper,
+html.corpo [class*='rounded-xl'],
+html.corpo [class*='rounded-lg'] {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 12px) 0,
+    100% 12px,
+    100% 100%,
+    12px 100%,
+    0 calc(100% - 12px)
+  );
+}
+
+/* Botones con borde rojo y relleno al pasar el ratón. */
+html.corpo button:not([class*='ghost']):not([aria-label]):hover {
+  box-shadow: inset 0 0 0 1px var(--corpo-red);
+}
+
+html.corpo input,
+html.corpo textarea,
+html.corpo select {
+  font-family: 'Share Tech Mono', ui-monospace, monospace;
+  caret-color: var(--corpo-red);
+}
+
+html.corpo textarea::placeholder,
+html.corpo input::placeholder {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--color-text-tertiary);
+}
+
+html.corpo ::selection {
+  background: var(--corpo-red);
+  color: #050607;
+}
+
+html.corpo ::-webkit-scrollbar-thumb {
+  background: var(--corpo-red-dim);
+}
+
+html.corpo ::-webkit-scrollbar-thumb:hover {
+  background: var(--corpo-red);
+}
+
+/* Respuestas de Jarvis: franja roja a la izquierda. */
+html.corpo .prose {
+  border-left: 2px solid var(--corpo-red);
+  padding-left: 14px;
+}
+
+html.corpo .prose a {
+  color: var(--corpo-red-hot);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.corpo body::after {
+    display: none;
+  }
+}

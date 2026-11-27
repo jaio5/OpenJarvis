@@ -1535,6 +1535,16 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             "inference-cloud",
             "--extra",
             "inference-google",
+            // Fork de Javi: voz, navegador, control del escritorio y búsqueda.
+            // Si faltan aquí, este `uv sync` las desinstalaría en cada arranque.
+            "--extra",
+            "voice",
+            "--extra",
+            "browser",
+            "--extra",
+            "desktop-control",
+            "--extra",
+            "tools-search",
             // openjarvis_rust lives in a uv dependency group (not the published
             // `desktop` extra) so pip installs from PyPI don't require it (#584).
             "--group",

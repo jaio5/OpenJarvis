@@ -1,0 +1,93 @@
+"""Tests del selector automático de modelo (fork de Javi)."""
+
+from __future__ import annotations
+
+import pytest
+
+from openjarvis.server import auto_model
+
+INSTALLED = ["qwen3:14b", "qwen2.5-coder:14b", "qwen3:4b", "qwen2.5vl:7b"]
+
+ROLES = """
+[roles]
+code = "qwen2.5-coder:14b"
+reasoning = "qwen3:14b"
+general = "qwen3:14b"
+fast = "qwen3:4b"
+vision = "qwen2.5vl:7b"
+
+[keywords]
+code = ["esp32"]
+"""
+
+
+@pytest.fixture()
+def roles_file(tmp_path, monkeypatch):
+    path = tmp_path / "model_roles.toml"
+    path.write_text(ROLES, encoding="utf-8")
+    monkeypatch.setattr(auto_model._CONFIG, "_path", path)
+    monkeypatch.setattr(auto_model._CONFIG, "_mtime", -1.0)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("query", "role"),
+    [
+        ("hola jarvis", "fast"),
+        ("programa un script en python que renombre fotos", "code"),
+        ("tengo un bug en mi componente de React", "code"),
+        ("configura el wifi del esp32", "code"),
+        ("analiza por qué bajan las ventas este mes", "reasoning"),
+        ("abre spotify y pon música", "general"),
+        ("busca en google el tiempo en Alicante", "general"),
+        ("qué ves en mi pantalla", "vision"),
+        ("escríbeme un email para un cliente con la tarifa", "general"),
+    ],
+)
+def test_classify(roles_file, query, role):
+    assert auto_model.classify(query) == role
+
+
+def test_pick_model_uses_role(roles_file):
+    assert auto_model.pick_model("arregla este error de compilación", INSTALLED) == (
+        "qwen2.5-coder:14b",
+        "code",
+    )
+
+
+def test_pick_model_falls_back_to_general(roles_file):
+    installed = ["qwen3:14b"]
+    assert auto_model.pick_model("hola", installed) == ("qwen3:14b", "general")
+
+
+def test_pick_model_matches_latest_tag(roles_file):
+    roles_file.write_text('[roles]\ngeneral = "llama3.2"\n', encoding="utf-8")
+    auto_model._CONFIG._mtime = -1.0
+    assert auto_model.pick_model("hola", ["llama3.2:latest"])[0] == "llama3.2:latest"
+
+
+def test_disabled_without_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(auto_model._CONFIG, "_path", tmp_path / "nope.toml")
+    monkeypatch.setattr(auto_model._CONFIG, "_mtime", -1.0)
+    assert auto_model.is_enabled() is False
+    model, role = auto_model.pick_model("hola", ["a:1"], fallback="b:2")
+    assert (model, role) == ("b:2", "default")
+
+
+def test_desktop_tools_registered():
+    import importlib
+
+    import openjarvis.tools.desktop_control as desktop_control
+    from openjarvis.core.registry import ToolRegistry
+
+    importlib.reload(desktop_control)  # conftest vacía los registros entre tests
+
+    for name in (
+        "desktop_screenshot",
+        "desktop_elements",
+        "desktop_click",
+        "desktop_type",
+        "desktop_keys",
+        "desktop_open",
+    ):
+        assert ToolRegistry.contains(name), name
