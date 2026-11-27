@@ -161,6 +161,11 @@ _WANTS_FILE = re.compile(
 CODE_HIDDEN_TOOLS = frozenset({"file_write", "apply_patch"})
 
 
+def is_action_request(query: str) -> bool:
+    """True when the message asks to do something on the PC or the web."""
+    return bool(_ACTION.search(query or ""))
+
+
 def hidden_tools_for(role: str, query: str) -> frozenset:
     """Tools to hide from the model for this request."""
     if role == "code" and not _WANTS_FILE.search(query or ""):
@@ -317,6 +322,7 @@ __all__ = [
     "ROLES",
     "classify",
     "hidden_tools_for",
+    "is_action_request",
     "is_enabled",
     "pick_model",
 ]

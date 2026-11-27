@@ -456,6 +456,30 @@ class OrchestratorAgent(ToolUsingAgent):
             content = result.get("content", "")
             raw_tool_calls = result.get("tool_calls", [])
 
+            # Fork de Javi: si se pidió una acción y el modelo no ha llamado a
+            # ninguna herramienta en este primer turno, insistir una vez.
+            if (
+                not raw_tool_calls
+                and openai_tools
+                and turns == 1
+                and not all_tool_results
+                and _action_requested()
+            ):
+                messages.append(Message(role=Role.ASSISTANT, content=content or ""))
+                messages.append(
+                    Message(
+                        role=Role.USER,
+                        content=(
+                            "No has llamado a ninguna herramienta, así que no se ha"
+                            " hecho nada en el ordenador. Lo que digan mensajes"
+                            " anteriores no cuenta. Llama ahora a la herramienta"
+                            " adecuada para hacer lo que te he pedido; si de verdad"
+                            " no hay ninguna que sirva, dilo claramente."
+                        ),
+                    )
+                )
+                continue
+
             # No tool calls -> check continuation, then final answer
             if not raw_tool_calls:
                 content = self._check_continuation(result, messages)
@@ -612,3 +636,12 @@ class OrchestratorAgent(ToolUsingAgent):
 
 
 __all__ = ["OrchestratorAgent"]
+
+
+def _action_requested() -> bool:
+    try:
+        from openjarvis.tools._stubs import ACTION_REQUEST
+
+        return bool(ACTION_REQUEST.get())
+    except Exception:
+        return False

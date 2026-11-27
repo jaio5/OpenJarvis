@@ -1040,3 +1040,40 @@ class TestOrchestratorLoopGuardPerRun:
             result = agent.run("What is 2+2?")
             assert result.tool_results[0].success is True
             assert result.tool_results[0].content == "4"
+
+
+def test_action_request_nudges_when_no_tool_called():
+    """Fork de Javi: "abre X" sin llamar a herramientas -> insistir una vez."""
+    from openjarvis.tools._stubs import ACTION_REQUEST
+
+    engine = MagicMock()
+    engine.engine_id = "mock"
+    usage = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
+    engine.generate.side_effect = [
+        {"content": "Ya está abierta.", "usage": usage, "finish_reason": "stop"},
+        {
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "name": "calculator", "arguments": '{"expression":"1+1"}'}
+            ],
+            "usage": usage,
+            "finish_reason": "tool_calls",
+        },
+        {"content": "Hecho: 2.", "usage": usage, "finish_reason": "stop"},
+    ]
+    agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+    token = ACTION_REQUEST.set(True)
+    try:
+        result = agent.run("abre la calculadora")
+    finally:
+        ACTION_REQUEST.reset(token)
+    assert engine.generate.call_count == 3
+    assert result.content == "Hecho: 2."
+    assert len(result.tool_results) == 1
+
+
+def test_no_nudge_without_action_request():
+    engine = _make_engine_no_tools("Hola.")
+    agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+    assert agent.run("hola").content == "Hola."
+    assert engine.generate.call_count == 1

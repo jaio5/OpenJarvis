@@ -186,6 +186,13 @@ HIDDEN_TOOLS: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
     "openjarvis_hidden_tools", default=frozenset()
 )
 
+# Fork de Javi: la petición actual pide una acción en el PC ("abre…",
+# "ejecuta…"). Si el modelo contesta sin llamar a ninguna herramienta, el agente
+# le insiste una vez (evita respuestas tipo "ya está abierto" sin hacer nada).
+ACTION_REQUEST: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "openjarvis_action_request", default=False
+)
+
 # Fork de Javi: confirmador global para herramientas con
 # ``requires_confirmation`` cuando no hay un confirmador interactivo (servidor).
 # Firma: (tool_name, params, prompt) -> bool

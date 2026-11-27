@@ -156,6 +156,20 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+def _mark_action_request(request_body) -> None:
+    """Fork de Javi: flag requests that ask for an action on the PC."""
+    query = ""
+    for m in reversed(request_body.messages or []):
+        if m.role == "user" and m.content:
+            query = m.content if isinstance(m.content, str) else str(m.content)
+            break
+    if auto_model.is_action_request(query):
+        from openjarvis.tools._stubs import ACTION_REQUEST
+
+        # asyncio.to_thread copia el contexto, así que llega al agente.
+        ACTION_REQUEST.set(True)
+
+
 async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool]:
     """Pick a concrete model for ``model="auto"`` (see ``auto_model``).
 
@@ -193,6 +207,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
     plain_chat = False
+    _mark_action_request(request_body)
     if model == auto_model.AUTO_MODEL_ID:
         model, plain_chat = await _resolve_auto_model(request, request_body)
         request_body.model = model
