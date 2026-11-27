@@ -1,5 +1,5 @@
 /*
- * Tema "corpo" de Jarvis (fork de Javi).
+ * Tema "corpo" de Artemisa (fork de Javi).
  * Estética corporativa cyberpunk: negro, rojo, esquinas cortadas,
  * tipografía técnica y líneas de escaneo. Se activa con la clase
  * `corpo` en <html> (ver main.tsx). Para desactivarlo:
@@ -198,7 +198,7 @@ html.corpo ::-webkit-scrollbar-thumb:hover {
   background: var(--corpo-red);
 }
 
-/* Respuestas de Jarvis: franja roja a la izquierda. */
+/* Respuestas de Artemisa: franja roja a la izquierda. */
 html.corpo .prose {
   border-left: 2px solid var(--corpo-red);
   padding-left: 14px;

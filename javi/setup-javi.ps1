@@ -1,5 +1,5 @@
 <#
-  Instalador de Jarvis (fork jaio5/OpenJarvis) para Windows.
+  Instalador de Artemisa (fork jaio5/OpenJarvis) para Windows.
 
   Uso, en PowerShell normal (no hace falta administrador):
 
@@ -15,7 +15,7 @@
     3. Instala el backend en Python con voz, navegador y control del escritorio.
     4. Elige modelos cuantizados según la memoria de tu gráfica y los descarga.
     5. Escribe la configuración en %USERPROFILE%\.openjarvis (con copia de la anterior).
-    6. Compila la app de escritorio con tu tema y la instala (acceso directo "Jarvis").
+    6. Compila la app de escritorio con tu tema y la instala (acceso directo "Artemisa").
 
   Parámetros opcionales (cuando lo ejecutas con -File):
     -SkipModels         no descarga modelos
@@ -38,7 +38,7 @@ $SrcDir    = Join-Path $HOME 'Projects\OpenJarvis'
 $ConfigDir = Join-Path $HOME '.openjarvis'
 $LogFile   = Join-Path $env:TEMP 'jarvis-setup.log'
 
-function Say($msg)  { Write-Host "[JARVIS] $msg" -ForegroundColor Red }
+function Say($msg)  { Write-Host "[ARTEMISA] $msg" -ForegroundColor Red }
 function Ok($msg)   { Write-Host "   OK  $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "  AVISO $msg" -ForegroundColor Yellow }
 function Die($msg)  { Write-Host "  ERROR $msg" -ForegroundColor Magenta; Write-Host "Registro: $LogFile"; throw $msg }
@@ -94,7 +94,7 @@ Start-Transcript -Path $LogFile -Force | Out-Null
 try {
     Write-Host ""
     Write-Host "  ===================================================" -ForegroundColor Red
-    Write-Host "   J A R V I S   //   INSTALACION DEL SISTEMA" -ForegroundColor Red
+    Write-Host "   A R T E M I S A   //   INSTALACION DEL SISTEMA" -ForegroundColor Red
     Write-Host "  ===================================================" -ForegroundColor Red
     Write-Host ""
 
@@ -162,7 +162,7 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
     & uv python install 3.12 | Out-Null
     & uv sync --python 3.12 --extra desktop --extra inference-cloud --extra inference-google --extra voice --extra browser --extra desktop-control --extra tools-search --group desktop-native
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "uv sync falló. Mira el registro." }
-    Say "Instalando el navegador Chromium para Jarvis..."
+    Say "Instalando el navegador Chromium para Artemisa..."
     & uv run playwright install chromium
     if ($LASTEXITCODE -ne 0) { Warn "No se pudo instalar Chromium; las herramientas browser_* no funcionarán hasta que ejecutes 'uv run playwright install chromium'." }
     Pop-Location
@@ -198,7 +198,7 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
     [IO.File]::WriteAllText((Join-Path $ConfigDir 'config.toml'), $cfg, $utf8)
     Copy-Item (Join-Path $SrcDir 'javi\SOUL.md') (Join-Path $ConfigDir 'SOUL.md') -Force
     $rolesToml = @"
-# Modelo que usa Jarvis para cada tipo de tarea cuando eliges "auto".
+# Modelo que usa Artemisa para cada tipo de tarea cuando eliges "auto".
 # Puedes poner cualquier modelo instalado en Ollama, incluidos los de
 # Hugging Face (ollama pull hf.co/usuario/modelo:Q4_K_M).
 # Se relee solo al guardar; no hace falta reiniciar.
@@ -249,26 +249,34 @@ reasoning = []
         $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*-setup.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         Pop-Location
         if (-not $installer) { Die "No encuentro el instalador compilado." }
+        # La app se llamaba "Jarvis": la desinstalo y quito su acceso directo.
+        $oldUninst = Join-Path $env:LOCALAPPDATA 'Jarvis\uninstall.exe'
+        if (Test-Path $oldUninst) {
+            Say "Quitando la versión anterior (Jarvis)..."
+            Start-Process -FilePath $oldUninst -ArgumentList '/S' -Wait
+        }
+        $oldLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jarvis.lnk'
+        if (Test-Path $oldLnk) { Remove-Item $oldLnk -Force }
         Say "Instalando $($installer.Name)..."
         Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
-        $exe = Get-ChildItem "$env:LOCALAPPDATA\Jarvis\*.exe", "$env:ProgramFiles\Jarvis\*.exe" -ErrorAction SilentlyContinue |
+        $exe = Get-ChildItem "$env:LOCALAPPDATA\Artemisa\*.exe", "$env:ProgramFiles\Artemisa\*.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
         if ($exe) {
-            $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jarvis.lnk'
+            $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Artemisa.lnk'
             $sh = New-Object -ComObject WScript.Shell
             $s = $sh.CreateShortcut($lnk)
             $s.TargetPath = $exe.FullName
             $s.WorkingDirectory = $exe.DirectoryName
             $s.Save()
-            Ok "Acceso directo creado en el escritorio: Jarvis"
+            Ok "Acceso directo creado en el escritorio: Artemisa"
         } else {
-            Warn "Instalada, pero no encuentro el .exe para el acceso directo. Búscala en el menú Inicio como 'Jarvis'."
+            Warn "Instalada, pero no encuentro el .exe para el acceso directo. Búscala en el menú Inicio como 'Artemisa'."
         }
     }
 
     Write-Host ""
     Say "Sistema listo."
-    Write-Host "   - Abre 'Jarvis' desde el escritorio. En el selector de modelo elige 'auto'."
+    Write-Host "   - Abre 'Artemisa' desde el escritorio. En el selector de modelo elige 'auto'."
     Write-Host "   - El primer arranque termina de preparar el backend; espera a que salga el chat."
     Write-Host "   - Código: $SrcDir  (rama main = tus cambios; 'git fetch upstream' trae novedades del original)"
     Write-Host "   - Modelos por tarea: $ConfigDir\model_roles.toml"

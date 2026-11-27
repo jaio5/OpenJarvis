@@ -1,4 +1,4 @@
-# Jarvis — fork de Javi
+# Artemisa — fork de Javi
 
 Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis) añade:
 
@@ -9,7 +9,7 @@ Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
 | Control del escritorio: capturas, ventanas, clic, teclado, abrir apps | `src/openjarvis/tools/desktop_control.py` |
 | Navegador visible por defecto | `src/openjarvis/tools/browser.py` |
 | Voz activada de serie (micro, lectura y autolectura) | `frontend/src/lib/store.ts` |
-| App "Jarvis" independiente de la oficial, sin autoactualizar desde el original | `frontend/src-tauri/tauri.conf.json` |
+| App "Artemisa" (nombre e icono propios) independiente de la oficial, sin autoactualizar desde el original | `frontend/src-tauri/tauri.conf.json` |
 | Configuración, personalidad e instalador | `javi/` |
 
 ## Instalar
@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/jaio5/OpenJarvis/main/javi/setup-javi.ps1 
 ```
 
 Deja el código en `%USERPROFILE%\Projects\OpenJarvis`, la configuración en
-`%USERPROFILE%\.openjarvis` y un acceso directo **Jarvis** en el escritorio.
+`%USERPROFILE%\.openjarvis` y un acceso directo **Artemisa** en el escritorio.
 
 ## Ajustes del día a día
 
@@ -47,3 +47,11 @@ npx npm@11.19.0 run tauri -- build --bundles nsis   # recompilar la app
 ```
 
 Traer novedades del original: `git fetch upstream && git merge upstream/main`.
+
+## Nombre e icono
+
+La app se llama **Artemisa**. El emblema (luna creciente atravesada por una
+flecha, en rojo sobre negro) es original; la fuente está en
+`frontend/src-tauri/icons/icon.png`. Para cambiarlo, sustituye esa imagen por
+otra de 1024×1024 y ejecuta `npx tauri icon ruta\a\imagen.png -o src-tauri/icons`
+en `frontend`.
