@@ -186,7 +186,7 @@ export function ChatArea() {
             <img
               src={artemisaLogo}
               alt="Artemisa"
-              className="w-24 h-24 mb-4"
+              className="w-40 h-40 mb-4"
               draggable={false}
             />
             <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text)' }}>

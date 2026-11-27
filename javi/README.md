@@ -50,8 +50,8 @@ Traer novedades del original: `git fetch upstream && git merge upstream/main`.
 
 ## Nombre e icono
 
-La app se llama **Artemisa**. El emblema (luna creciente atravesada por una
-flecha, en rojo sobre negro) es original; la fuente está en
+La app se llama **Artemisa**. El emblema (sello con la luna creciente y la
+flecha y el texto "ARTEMISA · SISTEMA PERSONAL", rojo sobre negro) es original; la fuente está en
 `frontend/src-tauri/icons/icon.png`. Para cambiarlo, sustituye esa imagen por
 otra de 1024×1024 y ejecuta `npx tauri icon ruta\a\imagen.png -o src-tauri/icons`
 en `frontend`.
