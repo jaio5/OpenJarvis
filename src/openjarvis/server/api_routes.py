@@ -1172,9 +1172,14 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
         logger.exception("Speech synthesis failed")
         raise HTTPException(status_code=500, detail="Speech synthesis failed") from exc
 
+    # Fork de Javi: algunos motores (Edge) devuelven MP3 aunque se pida WAV.
+    fmt = (getattr(result, "format", "") or "wav").lower()
+    media_type = {"mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg"}.get(
+        fmt, "audio/wav"
+    )
     return Response(
         content=result.audio,
-        media_type="audio/wav",
+        media_type=media_type,
         headers={
             "X-Voice-Id": result.voice_id or voice_id,
             "X-Sample-Rate": str(result.sample_rate),
