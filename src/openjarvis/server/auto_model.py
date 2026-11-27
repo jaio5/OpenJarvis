@@ -278,10 +278,16 @@ def pick_model(
         found = _match_installed(_CONFIG.roles.get(candidate_role, ""), installed)
         if found:
             return found, candidate_role
-    if fallback and fallback != AUTO_MODEL_ID:
+    usable = [m for m in installed if m != AUTO_MODEL_ID and "embed" not in m.lower()]
+    if fallback and fallback != AUTO_MODEL_ID and (not usable or fallback in usable):
         return fallback, "default"
-    usable = [m for m in installed if m != AUTO_MODEL_ID]
-    return (usable[0] if usable else ""), "default"
+    # Nunca elegir un modelo que no está descargado: si ni el del rol ni el
+    # general ni el de por defecto existen, usar uno instalado (mejor Qwen).
+    for hint in ("qwen3", "qwen2.5", "qwen", "llama", "gemma"):
+        for m in usable:
+            if hint in m.lower() and "vl" not in m.lower() and "coder" not in m.lower():
+                return m, "default"
+    return (usable[0] if usable else fallback), "default"
 
 
 __all__ = ["AUTO_MODEL_ID", "ROLES", "classify", "is_enabled", "pick_model"]

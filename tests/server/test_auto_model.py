@@ -70,8 +70,18 @@ def test_disabled_without_file(tmp_path, monkeypatch):
     monkeypatch.setattr(auto_model._CONFIG, "_path", tmp_path / "nope.toml")
     monkeypatch.setattr(auto_model._CONFIG, "_mtime", -1.0)
     assert auto_model.is_enabled() is False
-    model, role = auto_model.pick_model("hola", ["a:1"], fallback="b:2")
+    model, role = auto_model.pick_model("hola", ["a:1", "b:2"], fallback="b:2")
     assert (model, role) == ("b:2", "default")
+
+
+def test_never_picks_missing_model(roles_file):
+    roles_file.write_text(
+        '[roles]\ngeneral = "qwen3:14b"\nfast = "qwen3:4b"\n', encoding="utf-8"
+    )
+    auto_model._CONFIG._mtime = -1.0
+    installed = ["nomic-embed-text:latest", "gemma4:e4b", "qwen3:8b", "qwen2.5vl:3b"]
+    model, _ = auto_model.pick_model("hola", installed, fallback="qwen3:14b")
+    assert model == "qwen3:8b"
 
 
 def test_desktop_tools_registered():
