@@ -292,6 +292,15 @@ def create_app(
     )
     app.state.channel_bridge = channel_bridge
     app.state.config = config
+    # Fork de Javi: herramientas que piden confirmación -> campana de la app.
+    try:
+        from openjarvis.server import chat_approvals
+
+        chat_approvals.install()
+    except Exception:
+        logging.getLogger("openjarvis.server").warning(
+            "No se pudo activar la bandeja de aprobaciones del chat", exc_info=True
+        )
     app.state._memory_backend_lock = threading.Lock()
     app.state.memory_backend = memory_backend
     app.state._owns_memory_backend = bool(own_memory_backend)

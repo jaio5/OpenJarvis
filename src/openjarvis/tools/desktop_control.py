@@ -16,9 +16,9 @@ Herramientas que da a Jarvis:
 * ``desktop_scroll``       hace scroll.
 * ``desktop_open``         abre una aplicación, archivo, carpeta o URL.
 
-Las acciones que tocan el PC (clic, escribir, teclas, abrir) piden
-confirmación en la interfaz por defecto. Para que no pregunte, define la
-variable de entorno ``JARVIS_DESKTOP_CONFIRM=0`` antes de arrancar.
+Las acciones de escritorio no piden confirmación por defecto (la propia
+petición de Javi es el permiso). Con ``JARVIS_DESKTOP_CONFIRM=1`` cada clic,
+texto o apertura pasa antes por la campana de aprobaciones de la app.
 
 Dependencias: ``uv sync --extra desktop-control`` (pyautogui, mss, pillow y,
 en Windows, pywinauto).
@@ -68,11 +68,12 @@ _set_dpi_aware()
 
 
 def _confirm_actions() -> bool:
-    return os.environ.get("JARVIS_DESKTOP_CONFIRM", "1").strip() not in (
-        "0",
-        "false",
-        "no",
-    )
+    # Por defecto no pide confirmación: si Javi pide "abre X" o "haz clic en Y",
+    # esa petición ya es el permiso. JARVIS_DESKTOP_CONFIRM=1 la activa (la
+    # aprobación llega a la campana de la app). PowerShell y escribir archivos
+    # siguen pidiendo siempre aprobación.
+    value = os.environ.get("JARVIS_DESKTOP_CONFIRM", "0").strip().lower()
+    return value in ("1", "true", "yes", "si", "sí")
 
 
 def _ok(name: str, content: str, **meta: Any) -> ToolResult:

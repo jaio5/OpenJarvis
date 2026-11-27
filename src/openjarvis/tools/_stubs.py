@@ -179,6 +179,20 @@ class BaseTool(ABC):
 # ---------------------------------------------------------------------------
 
 
+# Fork de Javi: confirmador global para herramientas con
+# ``requires_confirmation`` cuando no hay un confirmador interactivo (servidor).
+# Firma: (tool_name, params, prompt) -> bool
+_DEFAULT_CONFIRM_CALLBACK: Optional[Callable[[str, Any, str], bool]] = None
+
+
+def set_default_confirm_callback(
+    callback: Optional[Callable[[str, Any, str], bool]],
+) -> None:
+    """Register the confirmer used when an executor has none of its own."""
+    global _DEFAULT_CONFIRM_CALLBACK
+    _DEFAULT_CONFIRM_CALLBACK = callback
+
+
 class ToolExecutor:
     """Dispatch tool calls to registered tools with event bus integration.
 
@@ -399,7 +413,25 @@ class ToolExecutor:
 
         # Confirmation check for sensitive tools
         if tool.spec.requires_confirmation:
-            if not self._interactive or self._confirm_callback is None:
+            # Fork de Javi: en el servidor no hay terminal donde preguntar; si
+            # se ha registrado un confirmador global (bandeja de aprobaciones
+            # de la app), se usa ese.
+            if (
+                not self._interactive or self._confirm_callback is None
+            ) and _DEFAULT_CONFIRM_CALLBACK is not None:
+                prompt = (
+                    f"Allow execution of tool '{tool_call.name}' with args {params}?"
+                )
+                if not _DEFAULT_CONFIRM_CALLBACK(tool_call.name, params, prompt):
+                    return ToolResult(
+                        tool_name=tool_call.name,
+                        content=(
+                            f"El usuario no ha autorizado '{tool_call.name}'."
+                            " No lo has hecho: díselo y no finjas que se ha hecho."
+                        ),
+                        success=False,
+                    )
+            elif not self._interactive or self._confirm_callback is None:
                 return ToolResult(
                     tool_name=tool_call.name,
                     content=(
@@ -409,8 +441,15 @@ class ToolExecutor:
                     ),
                     success=False,
                 )
-            prompt = f"Allow execution of tool '{tool_call.name}' with args {params}?"
-            if not self._confirm_callback(prompt):
+            else:
+                prompt = (
+                    f"Allow execution of tool '{tool_call.name}' with args {params}?"
+                )
+            if (
+                self._interactive
+                and self._confirm_callback is not None
+                and not self._confirm_callback(prompt)
+            ):
                 return ToolResult(
                     tool_name=tool_call.name,
                     content=f"Tool '{tool_call.name}' execution denied by user.",

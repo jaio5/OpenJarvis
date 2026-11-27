@@ -27,9 +27,17 @@ export function ApprovalBell() {
   const [processing, setProcessing] = useState<Record<string, boolean>>({});
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const seenRef = useRef<Set<string>>(new Set());
+
   const load = useCallback(async () => {
     try {
-      setApprovals(await fetchPendingApprovals());
+      const next = await fetchPendingApprovals();
+      setApprovals(next);
+      // Fork de Javi: si Artemisa pide permiso para una acción nueva, abrir
+      // la bandeja sola para que se vea al momento.
+      const fresh = next.some((a) => !seenRef.current.has(a.id));
+      next.forEach((a) => seenRef.current.add(a.id));
+      if (fresh) setOpen(true);
     } catch {
       // backend may not be running yet
     }
@@ -37,7 +45,7 @@ export function ApprovalBell() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 10000);
+    const id = setInterval(load, 2000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -80,7 +88,7 @@ export function ApprovalBell() {
       <button
         onClick={() => setOpen(o => !o)}
         className="relative p-2 rounded-lg transition-colors cursor-pointer"
-        title="Agent approvals"
+        title="Autorizaciones"
         aria-label="Agent approvals"
         style={{
           color: count > 0 ? 'var(--color-text)' : 'var(--color-text-secondary)',
@@ -121,7 +129,7 @@ export function ApprovalBell() {
             <div className="flex items-center gap-2">
               <Bell size={13} style={{ color: 'var(--color-accent)' }} />
               <span className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-                Agent Approvals
+                Autorizaciones
               </span>
             </div>
             {count > 0 && (
@@ -132,7 +140,7 @@ export function ApprovalBell() {
                   color: 'var(--color-error)',
                 }}
               >
-                {count} pending
+                {count} pendiente(s)
               </span>
             )}
           </div>
@@ -143,7 +151,7 @@ export function ApprovalBell() {
               <div className="flex flex-col items-center justify-center py-12 gap-2">
                 <CheckCircle size={26} style={{ color: 'var(--color-text-secondary)', opacity: 0.35 }} />
                 <span className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-                  No pending approvals
+                  No hay nada pendiente
                 </span>
               </div>
             ) : (
@@ -237,7 +245,7 @@ export function ApprovalBell() {
                         }}
                       >
                         <CheckCircle size={12} />
-                        Approve
+                        AUTORIZAR
                       </button>
                       <button
                         onClick={() => handleDeny(action.id)}
@@ -250,7 +258,7 @@ export function ApprovalBell() {
                         }}
                       >
                         <XCircle size={12} />
-                        Deny
+                        DENEGAR
                       </button>
                     </div>
                   </div>
