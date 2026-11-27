@@ -181,7 +181,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
               ? 'Checking your saved setup...'
               : status?.source === 'custom'
                 ? 'Connecting to your AI server...'
-                : 'Setting up your local AI...'}
+                : 'Preparando tu IA local...'}
           </p>
         </div>
 

@@ -205,11 +205,13 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
 
     # ------------------------------------------------------------------ 5
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    # Copia de seguridad de la configuración anterior: solo se guarda la
+    # última (*.anterior), para no ir acumulando archivos en cada actualización.
     foreach ($f in 'config.toml', 'SOUL.md', 'model_roles.toml') {
         $p = Join-Path $ConfigDir $f
-        if (Test-Path $p) { Copy-Item $p "$p.antes-$stamp" }
+        if (Test-Path $p) { Copy-Item $p "$p.anterior" -Force }
     }
+    Get-ChildItem $ConfigDir -Filter '*.antes-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $cfg = [IO.File]::ReadAllText((Join-Path $SrcDir 'javi\config.toml'), $utf8)
     $cfg = $cfg.Replace('{{GENERAL}}', $roles.general).Replace('{{FAST}}', $roles.fast)
@@ -235,7 +237,7 @@ code = []
 reasoning = []
 "@
     [IO.File]::WriteAllText((Join-Path $ConfigDir 'model_roles.toml'), $rolesToml, $utf8)
-    Ok "Configuración escrita en $ConfigDir (copias de la anterior con sufijo .antes-$stamp)"
+    Ok "Configuración escrita en $ConfigDir (copia de la anterior en *.anterior)"
 
     # ------------------------------------------------------------------ 4b
     if (-not $SkipModels) {
@@ -277,6 +279,9 @@ reasoning = []
         if (Test-Path $oldLnk) { Remove-Item $oldLnk -Force }
         Say "Instalando $($installer.Name)..."
         Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
+        # No dejar instaladores sueltos: se borran una vez instalada la app.
+        Get-ChildItem (Join-Path $SrcDir 'frontend\src-tauri\target\release\bundle') -Recurse -Include '*-setup.exe' -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
         $exe = Get-ChildItem "$env:LOCALAPPDATA\Artemisa\*.exe", "$env:ProgramFiles\Artemisa\*.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
         if ($exe) {
@@ -296,6 +301,7 @@ reasoning = []
         $app = Get-ChildItem "$env:LOCALAPPDATA\Artemisa\*.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
         if ($app) { Say "Abriendo Artemisa..."; Start-Process $app.FullName }
+        $script:CloseWhenDone = $true
     }
 
     Write-Host ""
@@ -309,4 +315,10 @@ reasoning = []
 }
 finally {
     Stop-Transcript | Out-Null
+}
+# Desde el botón de la app: si todo fue bien, la ventana se cierra sola.
+# Si algo falló, se queda abierta para que se vea el error.
+if ($script:CloseWhenDone) {
+    Start-Sleep -Seconds 3
+    [Environment]::Exit(0)
 }

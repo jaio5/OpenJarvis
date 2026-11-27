@@ -89,6 +89,14 @@ async def start_update(request: Request) -> Dict[str, Any]:
         raise HTTPException(
             status_code=400, detail="La actualización automática es para Windows"
         )
+    # Traer primero el código nuevo, para que se ejecute la última versión
+    # del instalador (y no la que había antes de actualizar).
+    try:
+        _git(["pull", "--ff-only", "origin", "main"], timeout=120)
+    except Exception as exc:
+        logger.warning(
+            "update: git pull previo falló (%s); el script lo reintentará", exc
+        )
     script = _repo_root() / "javi" / "setup-javi.ps1"
     if not script.exists():
         raise HTTPException(status_code=404, detail=f"No encuentro {script}")

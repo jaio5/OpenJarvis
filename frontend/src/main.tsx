@@ -34,6 +34,24 @@ function applyTheme() {
 
 applyTheme();
 
+// Fork de Javi: en la app de escritorio, borrar service workers y cachés de
+// versiones anteriores para que tras actualizar se vea siempre la nueva.
+async function clearStaleDesktopCache() {
+  if (!('__TAURI_INTERNALS__' in window)) return;
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations()) ?? [];
+    await Promise.all(regs.map((r) => r.unregister()));
+    const keys = (await globalThis.caches?.keys()) ?? [];
+    await Promise.all(keys.map((k) => caches.delete(k)));
+    if (regs.length > 0 && !sessionStorage.getItem('artemisa-cache-cleared')) {
+      sessionStorage.setItem('artemisa-cache-cleared', '1');
+      window.location.reload();
+    }
+  } catch { /* nothing to clean */ }
+}
+
+void clearStaleDesktopCache();
+
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).
 // In non-Tauri environments this is a no-op.

@@ -23,6 +23,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      // Fork de Javi: en la app de escritorio no hace falta PWA y su caché
+      // dejaba la interfaz vieja tras cada actualización.
+      disable: !!process.env.TAURI_ENV_PLATFORM,
       registerType: 'autoUpdate',
       manifest: {
         name: 'Artemisa',
