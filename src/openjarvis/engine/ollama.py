@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List
 
@@ -101,6 +102,45 @@ def _ollama_request_options(
     if kwargs.get("num_gpu") is not None:
         options["num_gpu"] = int(kwargs["num_gpu"])
     return options
+
+
+_TEXT_TOOL_CALL_RE = re.compile(
+    r"<tool_call>\s*(\{.*?\})\s*</tool_call>|```(?:json)?\s*(\{.*?\})\s*```",
+    re.DOTALL,
+)
+
+
+def _tool_calls_from_text(content: str, tools: Any) -> List[Dict[str, Any]]:
+    """Recover tool calls a model wrote as JSON text (fork de Javi)."""
+    if not content or not tools:
+        return []
+    names = {
+        (t.get("function") or {}).get("name") for t in tools if isinstance(t, dict)
+    }
+    names.discard(None)
+    candidates: List[str] = []
+    for m in _TEXT_TOOL_CALL_RE.finditer(content):
+        candidates.append(m.group(1) or m.group(2))
+    stripped = content.strip()
+    if not candidates and stripped.startswith("{") and stripped.endswith("}"):
+        candidates.append(stripped)
+    calls: List[Dict[str, Any]] = []
+    for i, raw in enumerate(candidates):
+        try:
+            obj = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(obj, dict) or obj.get("name") not in names:
+            continue
+        args = obj.get("arguments", obj.get("parameters", {}))
+        calls.append(
+            {
+                "id": f"call_text_{i}",
+                "name": obj["name"],
+                "arguments": args if isinstance(args, str) else json.dumps(args),
+            }
+        )
+    return calls
 
 
 @EngineRegistry.register("ollama")
@@ -269,6 +309,13 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 )
             if tool_calls:
                 result["tool_calls"] = tool_calls
+        elif tools:
+            # Fork de Javi: algunos modelos (qwen2.5-coder) escriben la llamada
+            # como texto JSON en vez de usar tool_calls nativos.
+            text_calls = _tool_calls_from_text(content, tools)
+            if text_calls:
+                result["tool_calls"] = text_calls
+                result["content"] = ""
         return result
 
     async def stream(

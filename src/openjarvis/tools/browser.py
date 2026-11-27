@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures as _futures
+import functools as _functools
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -53,6 +55,35 @@ class _BrowserSession:
 
 _session = _BrowserSession()
 
+# Fork de Javi: la API síncrona de Playwright solo funciona en el hilo que la
+# arrancó ("Cannot switch to a different thread"), y el servidor ejecuta cada
+# petición en un hilo distinto. Todas las acciones del navegador pasan por un
+# único hilo dedicado.
+_BROWSER_THREAD = _futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="openjarvis-browser"
+)
+
+
+def run_on_browser_thread(fn, *args, **kwargs):
+    """Run *fn* on the dedicated Playwright thread and return its result."""
+    import threading
+
+    if threading.current_thread().name.startswith("openjarvis-browser"):
+        return fn(*args, **kwargs)
+    return _BROWSER_THREAD.submit(fn, *args, **kwargs).result()
+
+
+def _browser_threaded(cls):
+    """Class decorator: run ``execute`` on the dedicated browser thread."""
+    original = cls.execute
+
+    @_functools.wraps(original)
+    def execute(self, **params):
+        return run_on_browser_thread(original, self, **params)
+
+    cls.execute = execute
+    return cls
+
 
 # ---------------------------------------------------------------------------
 # Tool 1: BrowserNavigateTool
@@ -60,6 +91,7 @@ _session = _BrowserSession()
 
 
 @ToolRegistry.register("browser_navigate")
+@_browser_threaded
 class BrowserNavigateTool(BaseTool):
     """Navigate to a URL in the browser."""
 
@@ -158,6 +190,7 @@ class BrowserNavigateTool(BaseTool):
 
 
 @ToolRegistry.register("browser_click")
+@_browser_threaded
 class BrowserClickTool(BaseTool):
     """Click an element on the page."""
 
@@ -395,6 +428,7 @@ class BrowserClickTool(BaseTool):
 
 
 @ToolRegistry.register("browser_type")
+@_browser_threaded
 class BrowserTypeTool(BaseTool):
     """Type text into a form field."""
 
@@ -486,6 +520,7 @@ class BrowserTypeTool(BaseTool):
 
 
 @ToolRegistry.register("browser_screenshot")
+@_browser_threaded
 class BrowserScreenshotTool(BaseTool):
     """Take a screenshot of the current page."""
 
@@ -607,6 +642,7 @@ class BrowserScreenshotTool(BaseTool):
 
 
 @ToolRegistry.register("browser_extract")
+@_browser_threaded
 class BrowserExtractTool(BaseTool):
     """Extract content from the current page."""
 

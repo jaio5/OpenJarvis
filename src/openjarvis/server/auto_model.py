@@ -227,9 +227,13 @@ def classify(query: str, *, has_images: bool = False) -> str:
     """Return the role name that best fits *query*."""
     _CONFIG.refresh()
     text = query or ""
-    if has_images or _CONFIG.patterns["vision"].search(text):
-        if "vision" in _CONFIG.roles:
-            return "vision"
+    # Solo imágenes adjuntas van al modelo de visión. "Mira mi pantalla" va
+    # al modelo general, que sabe usar herramientas: desktop_screenshot ya
+    # usa el modelo de visión por dentro para describir la captura.
+    if has_images and "vision" in _CONFIG.roles:
+        return "vision"
+    if _CONFIG.patterns["vision"].search(text):
+        return "general"
     try:
         from openjarvis.learning.routing.complexity import score_complexity
 

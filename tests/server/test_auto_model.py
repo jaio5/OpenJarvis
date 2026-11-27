@@ -40,7 +40,7 @@ def roles_file(tmp_path, monkeypatch):
         ("analiza por qué bajan las ventas este mes", "reasoning"),
         ("abre spotify y pon música", "general"),
         ("busca en google el tiempo en Alicante", "general"),
-        ("qué ves en mi pantalla", "vision"),
+        ("qué ves en mi pantalla", "general"),
         ("escríbeme un email para un cliente con la tarifa", "general"),
     ],
 )

@@ -1143,3 +1143,20 @@ class TestRegistryIntegration:
         assert "BrowserTypeTool" in __all__
         assert "BrowserScreenshotTool" in __all__
         assert "BrowserExtractTool" in __all__
+
+
+def test_browser_tools_run_on_single_thread():
+    """Fork de Javi: Playwright síncrono exige un único hilo."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from openjarvis.tools.browser import run_on_browser_thread
+
+    names = set()
+    with ThreadPoolExecutor(4) as pool:
+        for f in [
+            pool.submit(run_on_browser_thread, lambda: threading.current_thread().name)
+            for _ in range(8)
+        ]:
+            names.add(f.result())
+    assert len(names) == 1 and next(iter(names)).startswith("openjarvis-browser")

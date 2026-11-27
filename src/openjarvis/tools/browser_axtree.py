@@ -18,12 +18,16 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 # This is imported at module level so tests can patch
 # ``openjarvis.tools.browser_axtree._session``.
 try:
-    from openjarvis.tools.browser import _session
+    from openjarvis.tools.browser import _browser_threaded, _session
 except Exception:  # pragma: no cover — optional dependency
     _session = None  # type: ignore[assignment]
 
+    def _browser_threaded(cls):  # type: ignore[no-redef]
+        return cls
+
 
 @ToolRegistry.register("browser_axtree")
+@_browser_threaded
 class BrowserAXTreeTool(BaseTool):
     """Extract the accessibility tree from the current browser page."""
 
