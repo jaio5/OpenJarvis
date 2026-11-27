@@ -176,6 +176,12 @@ async def _resolve_auto_model(request: Request, request_body) -> str:
     logging.getLogger("openjarvis.server").info(
         "auto: rol=%s -> modelo=%s", role, chosen
     )
+    hidden = auto_model.hidden_tools_for(role, query)
+    if hidden:
+        from openjarvis.tools._stubs import HIDDEN_TOOLS
+
+        # asyncio.to_thread copia el contexto, así que llega al agente.
+        HIDDEN_TOOLS.set(hidden)
     return chosen or fallback
 
 

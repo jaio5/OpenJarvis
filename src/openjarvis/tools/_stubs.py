@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import contextvars
 import json
 import logging
 import queue
@@ -178,6 +179,12 @@ class BaseTool(ABC):
 # ToolExecutor — dispatch engine for tool calls
 # ---------------------------------------------------------------------------
 
+
+# Fork de Javi: herramientas a ocultar al modelo en la petición actual (p. ej.
+# no ofrecer file_write al modelo de código si no se ha pedido guardar nada).
+HIDDEN_TOOLS: contextvars.ContextVar[frozenset] = contextvars.ContextVar(
+    "openjarvis_hidden_tools", default=frozenset()
+)
 
 # Fork de Javi: confirmador global para herramientas con
 # ``requires_confirmation`` cuando no hay un confirmador interactivo (servidor).
@@ -631,7 +638,12 @@ class ToolExecutor:
 
     def get_openai_tools(self) -> List[Dict[str, Any]]:
         """Return tools in OpenAI function-calling format."""
-        return [t.to_openai_function() for t in self._tools.values()]
+        hidden = HIDDEN_TOOLS.get()
+        return [
+            t.to_openai_function()
+            for name, t in self._tools.items()
+            if name not in hidden
+        ]
 
 
 def build_tool_descriptions(

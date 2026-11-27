@@ -133,3 +133,37 @@ def test_update_status_reports_git_state(monkeypatch):
     assert data["behind"] == 2
     assert data["current"] == "aaa111"
     assert data["changes"] == ["bbb222 Nuevo tema", "ccc333 Arreglo"]
+
+
+def test_code_role_hides_file_tools_unless_asked():
+    assert auto_model.hidden_tools_for("code", "escribe una función factorial") == {
+        "file_write",
+        "apply_patch",
+    }
+    assert (
+        auto_model.hidden_tools_for("code", "guárdalo en factorial.py") == frozenset()
+    )
+    assert auto_model.hidden_tools_for("general", "escribe un email") == frozenset()
+
+
+def test_executor_respects_hidden_tools():
+    from openjarvis.tools._stubs import HIDDEN_TOOLS, BaseTool, ToolExecutor, ToolSpec
+
+    class T(BaseTool):
+        def __init__(self, name):
+            self._n = name
+
+        @property
+        def spec(self):
+            return ToolSpec(name=self._n, description="x")
+
+        def execute(self, **p):
+            return None
+
+    ex = ToolExecutor([T("file_write"), T("think")])
+    token = HIDDEN_TOOLS.set(frozenset({"file_write"}))
+    try:
+        names = [t["function"]["name"] for t in ex.get_openai_tools()]
+    finally:
+        HIDDEN_TOOLS.reset(token)
+    assert names == ["think"]

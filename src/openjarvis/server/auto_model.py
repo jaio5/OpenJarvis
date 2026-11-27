@@ -150,6 +150,24 @@ _ACTION = re.compile(
     re.IGNORECASE,
 )
 
+# Si el mensaje no pide guardar/crear/editar archivos, al modelo de código no se
+# le ofrecen las herramientas de escribir (qwen2.5-coder tiende a guardar el
+# código en un archivo aunque solo se le pida escribirlo).
+_WANTS_FILE = re.compile(
+    r"guard|archivo|fichero|\bfile\b|save|crea(r)? (un|el) |edita|modifica|"
+    r"escrib\w* en (el|un) |\.\w{1,5}\b",
+    re.IGNORECASE,
+)
+CODE_HIDDEN_TOOLS = frozenset({"file_write", "apply_patch"})
+
+
+def hidden_tools_for(role: str, query: str) -> frozenset:
+    """Tools to hide from the model for this request."""
+    if role == "code" and not _WANTS_FILE.search(query or ""):
+        return CODE_HIDDEN_TOOLS
+    return frozenset()
+
+
 _GREETING = re.compile(
     r"^\s*(hola|buenas|hey|hi|hello|qu[eé] tal|gracias|ok|vale|adi[oó]s|"
     r"buenos d[ií]as|buenas (tardes|noches))\b",
@@ -294,4 +312,11 @@ def pick_model(
     return (usable[0] if usable else fallback), "default"
 
 
-__all__ = ["AUTO_MODEL_ID", "ROLES", "classify", "is_enabled", "pick_model"]
+__all__ = [
+    "AUTO_MODEL_ID",
+    "ROLES",
+    "classify",
+    "hidden_tools_for",
+    "is_enabled",
+    "pick_model",
+]
