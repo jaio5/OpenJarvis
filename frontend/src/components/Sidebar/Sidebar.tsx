@@ -1,3 +1,5 @@
+import artemisaLogo from '../../assets/artemisa.png';
+import { GithubUpdate } from '../GithubUpdate';
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import {
@@ -102,6 +104,20 @@ export function Sidebar() {
             >
               <PanelLeftClose size={18} />
             </button>
+            {/* Fork de Javi: emblema y nombre */}
+            <div className="flex items-center gap-2 select-none" title="Artemisa">
+              <img src={artemisaLogo} alt="" className="w-6 h-6" draggable={false} />
+              <span
+                style={{
+                  fontFamily: 'var(--font-display)',
+                  letterSpacing: '0.28em',
+                  fontWeight: 700,
+                  color: 'var(--color-accent)',
+                }}
+              >
+                ARTEMISA
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => updateSettings({ theme: nextTheme })}
@@ -192,6 +208,9 @@ export function Sidebar() {
           </div>
 
           {/* Bottom nav */}
+          <div className="px-2 pt-2">
+            <GithubUpdate compact />
+          </div>
           <nav className="px-2 pb-3 pt-2 flex flex-col gap-0.5" style={{ borderTop: '1px solid var(--color-border)' }}>
             {navItems.map((item) => {
               const isActive = location.pathname === item.path;

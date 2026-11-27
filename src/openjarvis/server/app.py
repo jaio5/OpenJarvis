@@ -482,6 +482,10 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
+    # Fork de Javi: botón "Actualizar desde GitHub".
+    from openjarvis.server.javi_update import router as javi_update_router
+
+    app.include_router(javi_update_router)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup

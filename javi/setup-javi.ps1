@@ -21,10 +21,13 @@
     -SkipModels         no descarga modelos
     -SkipDesktopBuild   no compila la app de escritorio
     -Tier S|M|L|XL      fuerza el tamaño de los modelos
+    -FromApp            lo usa el botón "Actualizar desde GitHub": cierra la
+                        app antes de actualizar y la vuelve a abrir al final
 #>
 param(
     [switch] $SkipModels,
     [switch] $SkipDesktopBuild,
+    [switch] $FromApp,
     [ValidateSet('', 'S', 'M', 'L', 'XL')] [string] $Tier = ''
 )
 
@@ -99,6 +102,19 @@ try {
     Write-Host ""
 
     Update-PathFromRegistry
+
+    if ($FromApp) {
+        Say "Cerrando la app para actualizarla..."
+        Start-Sleep -Seconds 2
+        Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and (
+                $_.Path -like "$env:LOCALAPPDATA\Artemisa\*" -or
+                $_.Path -like "$env:LOCALAPPDATA\Jarvis\*" -or
+                $_.Path -like "$SrcDir\.venv\*"
+            )
+        } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
 
     # ------------------------------------------------------------------ 1
     Say "Comprobando requisitos..."
@@ -272,6 +288,12 @@ reasoning = []
         } else {
             Warn "Instalada, pero no encuentro el .exe para el acceso directo. Búscala en el menú Inicio como 'Artemisa'."
         }
+    }
+
+    if ($FromApp) {
+        $app = Get-ChildItem "$env:LOCALAPPDATA\Artemisa\*.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
+        if ($app) { Say "Abriendo Artemisa..."; Start-Process $app.FullName }
     }
 
     Write-Host ""

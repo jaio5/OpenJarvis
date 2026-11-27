@@ -91,3 +91,35 @@ def test_desktop_tools_registered():
         "desktop_open",
     ):
         assert ToolRegistry.contains(name), name
+
+
+def test_update_status_reports_git_state(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openjarvis.server import javi_update
+
+    outputs = {
+        "fetch": "",
+        "rev-parse --short HEAD": "aaa111",
+        "rev-parse --short origin/main": "bbb222",
+        "rev-list --count HEAD..origin/main": "2",
+        "rev-list --count origin/main..HEAD": "0",
+        "log": "bbb222 Nuevo tema\nccc333 Arreglo",
+        "status": "",
+    }
+
+    def fake_git(args, timeout=60.0):
+        key = " ".join(args)
+        for prefix, value in outputs.items():
+            if key.startswith(prefix):
+                return value
+        raise AssertionError(key)
+
+    monkeypatch.setattr(javi_update, "_git", fake_git)
+    app = FastAPI()
+    app.include_router(javi_update.router)
+    data = TestClient(app).get("/api/javi/update").json()
+    assert data["behind"] == 2
+    assert data["current"] == "aaa111"
+    assert data["changes"] == ["bbb222 Nuevo tema", "ccc333 Arreglo"]
