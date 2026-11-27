@@ -167,6 +167,8 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
     Push-Location $SrcDir
     $remotes = & git remote
     if ($remotes -notcontains 'upstream') { & git remote add upstream $Upstream }
+    # La compilación regenera este archivo; que no cuente como cambio tuyo.
+    & git update-index --assume-unchanged frontend/tsconfig.tsbuildinfo 2>$null
     Pop-Location
     [System.Environment]::SetEnvironmentVariable('OPENJARVIS_ROOT', $SrcDir, 'User')
     $env:OPENJARVIS_ROOT = $SrcDir
