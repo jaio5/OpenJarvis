@@ -416,7 +416,20 @@ impl ChildHandle {
 /// `kill_on_drop(true)` before `output()`).
 fn spawn_owned_child(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
     cmd.kill_on_drop(true);
+    hide_console_window(cmd);
     cmd.spawn()
+}
+
+/// Fork de Javi: en Windows, que `uv`, `ollama`, `git`… no abran una ventana
+/// de consola negra delante de la app.
+fn hide_console_window(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = cmd;
 }
 
 /// Rolling buffer holding the most recent ~16 KB of jarvis stderr.
@@ -1558,6 +1571,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     prepare_subprocess_for_appimage(&mut sync_cmd);
     prepare_backend_python(&mut sync_cmd);
     add_cargo_bin_to_path(&mut sync_cmd);
+    hide_console_window(&mut sync_cmd);
     sync_cmd.kill_on_drop(true);
     let sync_output = sync_cmd.output().await;
     match sync_output {
@@ -1988,6 +2002,7 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
 
     let mut cmd = tokio::process::Command::new(&uv_bin);
     cmd.args(&cmd_args);
+    hide_console_window(&mut cmd);
     // Run from the project root so `uv run jarvis` resolves the OpenJarvis
     // project regardless of the app's launch cwd. In a packaged install the
     // cwd isn't the checkout, so without this `jarvis` isn't found and the

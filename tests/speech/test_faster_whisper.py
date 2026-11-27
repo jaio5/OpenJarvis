@@ -183,3 +183,31 @@ def test_faster_whisper_supported_formats():
         assert "wav" in formats
         assert "mp3" in formats
         assert "webm" in formats
+
+
+def test_falls_back_to_cpu_when_cuda_libs_missing(monkeypatch):
+    """Fork de Javi: sin cublas/cudnn la transcripción se repite en CPU."""
+    from types import SimpleNamespace
+
+    from openjarvis.speech import faster_whisper as fw
+
+    calls = []
+
+    class FakeModel:
+        def __init__(self, size, device, compute_type):
+            self.device = device
+            calls.append((device, compute_type))
+
+        def transcribe(self, path, **kwargs):
+            if self.device != "cpu":
+                raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+            seg = SimpleNamespace(text=" hola", start=0.0, end=1.0)
+            info = SimpleNamespace(language="es", language_probability=0.9, duration=1.0)
+            return iter([seg]), info
+
+    monkeypatch.setattr(fw, "WhisperModel", FakeModel)
+    monkeypatch.setattr(fw, "ctranslate2", None)
+    backend = fw.FasterWhisperBackend(model_size="tiny", device="cuda")
+    result = backend.transcribe(b"RIFF....", format="wav")
+    assert result.text == "hola"
+    assert calls[-1] == ("cpu", "int8")

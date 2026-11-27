@@ -120,8 +120,23 @@ class FasterWhisperBackend(SpeechBackend):
                 if language:
                     kwargs["language"] = language
 
-                segments_iter, info = model.transcribe(tmp.name, **kwargs)
-                segments_list = list(segments_iter)
+                try:
+                    segments_iter, info = model.transcribe(tmp.name, **kwargs)
+                    segments_list = list(segments_iter)
+                except Exception as gpu_exc:
+                    # Fork de Javi: si faltan las librerías de CUDA (cublas,
+                    # cudnn) la GPU falla al transcribir; se repite en CPU.
+                    if not _is_cuda_runtime_error(gpu_exc) or self._device == "cpu":
+                        raise
+                    logger.warning(
+                        "Whisper en GPU falló (%s); usando la CPU", gpu_exc
+                    )
+                    self._device = "cpu"
+                    self._compute_type = "int8"
+                    self._model = None
+                    model = self._ensure_model()
+                    segments_iter, info = model.transcribe(tmp.name, **kwargs)
+                    segments_list = list(segments_iter)
             finally:
                 try:
                     os.unlink(tmp.name)
@@ -173,3 +188,8 @@ class FasterWhisperBackend(SpeechBackend):
     def supported_formats(self) -> List[str]:
         """Supported audio formats (same as ffmpeg/Whisper)."""
         return ["wav", "mp3", "m4a", "ogg", "flac", "webm"]
+
+
+def _is_cuda_runtime_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(k in text for k in ("cublas", "cudnn", "cuda", "libcudart", ".dll"))
