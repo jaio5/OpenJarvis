@@ -156,8 +156,14 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
-async def _resolve_auto_model(request: Request, request_body) -> str:
-    """Pick a concrete model for ``model="auto"`` (see ``auto_model``)."""
+async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool]:
+    """Pick a concrete model for ``model="auto"`` (see ``auto_model``).
+
+    Returns ``(model, plain_chat)``. ``plain_chat`` is True for code questions
+    that don't ask to touch files: they go straight to the code model without
+    the agent's tools, because qwen2.5-coder otherwise answers with a
+    file_write call instead of the code.
+    """
     query = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
@@ -176,13 +182,8 @@ async def _resolve_auto_model(request: Request, request_body) -> str:
     logging.getLogger("openjarvis.server").info(
         "auto: rol=%s -> modelo=%s", role, chosen
     )
-    hidden = auto_model.hidden_tools_for(role, query)
-    if hidden:
-        from openjarvis.tools._stubs import HIDDEN_TOOLS
-
-        # asyncio.to_thread copia el contexto, así que llega al agente.
-        HIDDEN_TOOLS.set(hidden)
-    return chosen or fallback
+    plain_chat = bool(auto_model.hidden_tools_for(role, query))
+    return (chosen or fallback), plain_chat
 
 
 @router.post("/v1/chat/completions")
@@ -191,12 +192,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
+    plain_chat = False
     if model == auto_model.AUTO_MODEL_ID:
-        model = await _resolve_auto_model(request, request_body)
+        model, plain_chat = await _resolve_auto_model(request, request_body)
         request_body.model = model
     use_server_agent = (
         agent is not None
         and not request_body.tools
+        and not plain_chat
         and (not request_body.stream or bool(getattr(agent, "_tools", None)))
     )
 
