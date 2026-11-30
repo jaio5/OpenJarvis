@@ -25,6 +25,24 @@ Los modelos de cada rol se leen de ``<config-dir>/model_roles.toml``
 El fichero se relee si cambia, así que se puede editar con la app abierta.
 Si el modelo de un rol no está instalado se usa ``general`` y, si tampoco,
 el modelo por defecto del servidor.
+
+Nube para lo difícil (sección opcional ``[cloud]``; sin ella, nunca nube)::
+
+    [cloud]
+    enabled = true
+    min_complexity = 0.35         # 0.0–1.0, ver ``cloud_complexity``
+    # code = "opencode-go/kimi-k3"  # fijo por tipo (opcional)
+    # reasoning = ""
+    # agent = ""
+
+    [cloud.prefer]                # se usa el primero disponible
+    code = ["kimi-k3", "glm-5.3", "deepseek-v4-pro", "qwen3.8-max"]
+
+Un id sin prefijo se entiende como OpenCode Go (``opencode-go/<id>``).
+Va a la nube: código o razonamiento con complejidad >= ``min_complexity`` y
+tareas del agente con herramientas largas o de varios pasos. Nunca va a la
+nube si hay documentos adjuntos, imágenes o el proyecto es privado
+(``decide``).
 """
 
 from __future__ import annotations
@@ -32,6 +50,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
@@ -180,12 +199,58 @@ _GREETING = re.compile(
 )
 
 
+CLOUD_KINDS = ("code", "reasoning", "agent")
+
+# Fork de Javi: preferencia por defecto de modelos de OpenCode Go por tipo
+# de tarea difícil. Se usa el primero que anuncie ``list_models()``.
+DEFAULT_CLOUD_PREFER: Dict[str, List[str]] = {
+    "code": ["kimi-k3", "glm-5.3", "deepseek-v4-pro", "qwen3.8-max"],
+    "reasoning": ["deepseek-v4-pro", "kimi-k3", "glm-5.3", "qwen3.8-max"],
+    "agent": ["kimi-k3", "glm-5.3", "qwen3.8-max", "deepseek-v4-pro"],
+}
+DEFAULT_MIN_COMPLEXITY = 0.35
+
+
+@dataclass
+class CloudConfig:
+    """Sección ``[cloud]`` de ``model_roles.toml``."""
+
+    enabled: bool = False
+    min_complexity: float = DEFAULT_MIN_COMPLEXITY
+    fixed: Dict[str, str] = field(default_factory=dict)
+    prefer: Dict[str, List[str]] = field(
+        default_factory=lambda: {k: list(v) for k, v in DEFAULT_CLOUD_PREFER.items()}
+    )
+
+
+def _parse_cloud(data: object) -> CloudConfig:
+    if not isinstance(data, dict):
+        return CloudConfig()
+    cfg = CloudConfig(enabled=bool(data.get("enabled", True)))
+    try:
+        cfg.min_complexity = float(data.get("min_complexity", DEFAULT_MIN_COMPLEXITY))
+    except (TypeError, ValueError):
+        logger.warning("model_roles.toml: min_complexity no es un número")
+    for kind in CLOUD_KINDS:
+        value = data.get(kind)
+        if isinstance(value, str) and value.strip():
+            cfg.fixed[kind] = value.strip()
+    prefer = data.get("prefer")
+    if isinstance(prefer, dict):
+        for kind in CLOUD_KINDS:
+            items = prefer.get(kind)
+            if isinstance(items, list):
+                cfg.prefer[kind] = [str(i).strip() for i in items if str(i).strip()]
+    return cfg
+
+
 class _RoleConfig:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._path: Optional[Path] = None
         self._mtime: float = -1.0
         self.roles: Dict[str, str] = {}
+        self.cloud = CloudConfig()
         self.patterns: Dict[str, re.Pattern[str]] = {}
         self._compile({})
 
@@ -215,6 +280,7 @@ class _RoleConfig:
             except OSError:
                 if self._mtime != -2.0:
                     self.roles = {}
+                    self.cloud = CloudConfig()
                     self._compile({})
                     self._mtime = -2.0
                 return
@@ -234,6 +300,7 @@ class _RoleConfig:
                 k: str(v).strip() for k, v in roles.items() if k in ROLES and v
             }
             self._compile(data.get("keywords", {}) or {})
+            self.cloud = _parse_cloud(data.get("cloud"))
             self._mtime = mtime
 
 
@@ -341,8 +408,248 @@ def pick_model(
     return (usable[0] if usable else fallback), "default"
 
 
+# ---------------------------------------------------------------------------
+# Fork de Javi: nube para lo difícil y regla de privacidad
+# ---------------------------------------------------------------------------
+
+# Señales de "varios pasos" en español (``score_complexity`` solo mira inglés).
+_MULTI_STEP_ES = re.compile(
+    r"paso a paso|step by step|y (luego|despu[eé]s)|"
+    r"a continuaci[oó]n|por [uú]ltimo|\bfinalmente\b|\badem[aá]s\b|"
+    r"\bprimero\b|\bthen\b|^\s*\d+[.)]\s|^\s*[-*]\s",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CREATIVE_ES = re.compile(
+    r"\b(dise[ñn]a|redacta|genera|implementa|desarrolla|construye|prop[oó]n|"
+    r"arquitectura|migra(ci[oó]n)?|optimiza)\w*",
+    re.IGNORECASE,
+)
+
+_ROLE_LABELS = {
+    "code": "código",
+    "reasoning": "razonamiento",
+    "vision": "visión",
+    "fast": "petición rápida",
+    "general": "general",
+    "default": "modelo por defecto",
+}
+_CLOUD_LABELS = {
+    "code": "código complejo",
+    "reasoning": "razonamiento complejo",
+    "agent": "tarea de varios pasos",
+}
+
+
+def _length_score(n: int) -> float:
+    if n < 20:
+        return 0.0
+    if n < 100:
+        return 0.3
+    if n < 300:
+        return 0.6
+    if n < 800:
+        return 0.8
+    return 1.0
+
+
+def cloud_complexity(query: str) -> float:
+    """Complejidad 0.0–1.0 para decidir si merece la nube.
+
+    Es el máximo entre ``score_complexity`` (pensado para inglés) y una
+    versión con las mismas ponderaciones que entiende el español: longitud,
+    palabras de código, razonamiento, varios pasos, sub-tareas y verbos de
+    diseño/implementación.
+    """
+    _CONFIG.refresh()
+    text = query or ""
+    try:
+        from openjarvis.learning.routing.complexity import score_complexity
+
+        base = score_complexity(text)
+        base_score, signals = float(base.score), dict(base.signals)
+    except Exception:
+        base_score, signals = 0.0, {}
+    code_hits = {m.group(0).lower() for m in _CONFIG.patterns["code"].finditer(text)}
+    domain = 0.0
+    if code_hits:
+        domain = 0.5 if len(code_hits) < 3 else 0.8
+    if "```" in text or signals.get("has_code") or signals.get("has_math"):
+        domain = max(domain, 0.8)
+    if (signals.get("has_code") or "```" in text) and len(code_hits) >= 3:
+        domain = 1.0
+    has_reasoning = bool(_CONFIG.patterns["reasoning"].search(text))
+    has_multi = bool(_MULTI_STEP_ES.search(text))
+    reasoning = 0.0
+    if has_reasoning:
+        reasoning = 0.6
+    if has_multi:
+        reasoning = max(reasoning, 0.8)
+    if has_reasoning and has_multi:
+        reasoning = 1.0
+    multi_part = float(signals.get("multi_part", 0.0) or 0.0)
+    creative = 0.7 if _CREATIVE_ES.search(text) else 0.0
+    score = (
+        0.20 * _length_score(len(text))
+        + 0.25 * domain
+        + 0.25 * reasoning
+        + 0.15 * multi_part
+        + 0.15 * creative
+    )
+    return round(max(base_score, min(1.0, score)), 3)
+
+
+def looks_multi_step(query: str) -> bool:
+    """True si una orden para el agente parece larga o de varios pasos."""
+    text = query or ""
+    actions = {m.group(0).lower() for m in _ACTION.finditer(text)}
+    if len(actions) >= 3:
+        return True
+    if actions and (_MULTI_STEP_ES.search(text) or len(text) >= 250):
+        return True
+    return False
+
+
+def cloud_config() -> CloudConfig:
+    _CONFIG.refresh()
+    return _CONFIG.cloud
+
+
+def _expand_cloud_id(model_id: str) -> str:
+    # Sin prefijo se entiende OpenCode Go (suscripción, sin pago por uso).
+    return model_id if is_cloud_id(model_id) else f"opencode-go/{model_id}"
+
+
+def cloud_model_for(kind: str, installed: List[str]) -> Optional[str]:
+    """Modelo de la nube para *kind* entre los anunciados, o ``None``."""
+    cfg = cloud_config()
+    available = {m for m in installed if is_cloud_id(m)}
+    if not available:
+        return None
+    fixed = cfg.fixed.get(kind)
+    if fixed:
+        wanted = _expand_cloud_id(fixed)
+        if wanted in available:
+            return wanted
+        logger.info("auto: %s no está disponible en la nube; uso la lista", wanted)
+    for candidate in cfg.prefer.get(kind) or DEFAULT_CLOUD_PREFER.get(kind, []):
+        wanted = _expand_cloud_id(candidate)
+        if wanted in available:
+            return wanted
+    return None
+
+
+@dataclass
+class Routing:
+    """Decisión de enrutado que se manda al cliente en el stream."""
+
+    model: str
+    where: str  # "local" | "nube"
+    reason: str
+    role: str = ""
+
+    def as_dict(self) -> Dict[str, str]:
+        return {
+            "model": self.model,
+            "where": self.where,
+            "reason": self.reason,
+            "role": self.role,
+        }
+
+
+def where_for(model: str) -> str:
+    return "nube" if is_cloud_id(model) else "local"
+
+
+def manual_routing(model: str) -> Routing:
+    """Routing de un modelo elegido a mano (no ``auto``)."""
+    return Routing(model=model, where=where_for(model), reason="elegido a mano")
+
+
+def decide(
+    query: str,
+    installed: List[str],
+    *,
+    fallback: str = "",
+    has_images: bool = False,
+    has_documents: bool = False,
+    private_project: bool = False,
+    to_agent: bool = False,
+    cloud_unavailable_reason: str = "",
+    last_has_images: Optional[bool] = None,
+) -> Routing:
+    """Elige modelo para ``auto`` aplicando la nube y la regla de privacidad.
+
+    La privacidad manda: con documentos adjuntos, imágenes o un proyecto
+    privado solo se consideran modelos locales (ni siquiera un rol de
+    ``[roles]`` que nombre un modelo de la nube). ``has_images`` mira toda la
+    conversación (privacidad); ``last_has_images``, solo el último mensaje
+    (elige el modelo de visión). Si no se da, vale lo mismo que ``has_images``.
+    """
+    if last_has_images is None:
+        last_has_images = has_images
+    privacy = ""
+    if has_documents:
+        privacy = "documentos adjuntos"
+    elif has_images:
+        privacy = "imágenes adjuntas"
+    elif private_project:
+        privacy = "proyecto privado"
+    local = [m for m in installed if not is_cloud_id(m)]
+    if privacy:
+        model, role = pick_model(
+            query, local, fallback=fallback, has_images=last_has_images
+        )
+        if is_cloud_id(model):  # pragma: no cover - pick_model ya lo evita
+            model = local_fallback(local, "")
+        logger.info("auto: privado (%s) -> %s", privacy, model)
+        return Routing(model, "local", f"privado: {privacy}", role)
+
+    role = classify(query, has_images=last_has_images)
+    cfg = cloud_config()
+    kind: Optional[str] = None
+    if cfg.enabled:
+        score = cloud_complexity(query)
+        if role in ("code", "reasoning") and score >= cfg.min_complexity:
+            kind = role
+        elif to_agent and role == "general" and (
+            looks_multi_step(query) or score >= cfg.min_complexity
+        ):
+            kind = "agent"
+    unavailable = ""
+    if kind:
+        cloud = cloud_model_for(kind, installed)
+        if cloud:
+            logger.info("auto: %s -> nube %s", _CLOUD_LABELS[kind], cloud)
+            return Routing(cloud, "nube", f"{_CLOUD_LABELS[kind]} → nube", kind)
+        unavailable = cloud_unavailable_reason or "ningún modelo de la lista disponible"
+        logger.info(
+            "auto: %s pero la nube no está disponible (%s); uso local",
+            _CLOUD_LABELS[kind],
+            unavailable,
+        )
+
+    model, picked_role = pick_model(
+        query, installed, fallback=fallback, has_images=last_has_images
+    )
+    where = where_for(model)
+    if unavailable and where == "local":
+        reason = f"nube no disponible: {unavailable}"
+    elif where == "nube":
+        reason = f"{_ROLE_LABELS.get(picked_role, picked_role)}: model_roles.toml"
+    else:
+        reason = f"{_ROLE_LABELS.get(picked_role, picked_role)} → local"
+    return Routing(model, where, reason, picked_role)
+
+
 __all__ = [
     "AUTO_MODEL_ID",
+    "CloudConfig",
+    "Routing",
+    "cloud_complexity",
+    "cloud_model_for",
+    "decide",
+    "looks_multi_step",
+    "manual_routing",
     "is_cloud_id",
     "local_fallback",
     "ROLES",

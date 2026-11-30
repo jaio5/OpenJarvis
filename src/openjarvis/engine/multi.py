@@ -20,6 +20,13 @@ CLOUD_FALLBACK_MODEL: contextvars.ContextVar[str] = contextvars.ContextVar(
     "CLOUD_FALLBACK_MODEL", default=""
 )
 _FALLBACK_PREFIXES = ("opencode/", "opencode-go/")
+# Fork de Javi: diccionario de routing de la petición (lo fija el modo
+# "auto"). Si se vuelve al modelo local, se actualiza aquí para que el
+# servidor lo diga en el chunk final. Es mutable a propósito: las copias del
+# contexto (to_thread) comparten el mismo objeto.
+CLOUD_FALLBACK_INFO: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "CLOUD_FALLBACK_INFO", default=None
+)
 
 
 def _fallback_for(model: str, exc: Exception) -> str:
@@ -30,6 +37,11 @@ def _fallback_for(model: str, exc: Exception) -> str:
     if not isinstance(exc, (EngineConnectionError, ValueError)):
         return ""
     logger.warning("%s falló (%s); vuelvo al modelo local %s", model, exc, fb)
+    info = CLOUD_FALLBACK_INFO.get()
+    if info is not None:
+        info.update(
+            model=fb, where="local", reason=f"la nube falló ({model}) → local"
+        )
     return fb
 
 

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS projects (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
     instructions TEXT NOT NULL DEFAULT '',
+    private      INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL,
     updated_at   INTEGER NOT NULL
 );
@@ -100,10 +101,20 @@ def _connect() -> Iterator[sqlite3.Connection]:
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         conn.executescript(_SCHEMA)
+        _migrate(conn)
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Fork de Javi: añade columnas nuevas a bases de datos antiguas."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
+    if "private" not in cols:
+        conn.execute(
+            "ALTER TABLE projects ADD COLUMN private INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def _now_ms() -> int:
@@ -120,6 +131,8 @@ def _project_dict(row: sqlite3.Row, file_count: int = 0) -> dict[str, Any]:
         "id": row["id"],
         "name": row["name"],
         "instructions": row["instructions"],
+        # Fork de Javi: privado = nunca usar modelos en la nube.
+        "private": bool(row["private"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "file_count": file_count,
@@ -165,14 +178,16 @@ def get_project(project_id: str) -> Optional[dict[str, Any]]:
     return _project_dict(row, count)
 
 
-def create_project(name: str, instructions: str = "") -> dict[str, Any]:
+def create_project(
+    name: str, instructions: str = "", private: bool = False
+) -> dict[str, Any]:
     now = _now_ms()
     pid = uuid.uuid4().hex
     with _lock, _connect() as conn:
         conn.execute(
-            "INSERT INTO projects (id, name, instructions, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (pid, name, instructions, now, now),
+            "INSERT INTO projects (id, name, instructions, private, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (pid, name, instructions, int(private), now, now),
         )
     return get_project(pid)  # type: ignore[return-value]
 
@@ -182,6 +197,7 @@ def update_project(
     *,
     name: Optional[str] = None,
     instructions: Optional[str] = None,
+    private: Optional[bool] = None,
 ) -> Optional[dict[str, Any]]:
     with _lock, _connect() as conn:
         row = conn.execute(
@@ -190,16 +206,28 @@ def update_project(
         if row is None:
             return None
         conn.execute(
-            "UPDATE projects SET name = ?, instructions = ?, updated_at = ?"
-            " WHERE id = ?",
+            "UPDATE projects SET name = ?, instructions = ?, private = ?,"
+            " updated_at = ? WHERE id = ?",
             (
                 row["name"] if name is None else name,
                 row["instructions"] if instructions is None else instructions,
+                row["private"] if private is None else int(private),
                 _now_ms(),
                 project_id,
             ),
         )
     return get_project(project_id)
+
+
+def is_private(project_id: Optional[str]) -> bool:
+    """Fork de Javi: True si el proyecto existe y está marcado como privado."""
+    if not project_id:
+        return False
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT private FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+    return bool(row and row["private"])
 
 
 def delete_project(project_id: str) -> bool:
@@ -386,11 +414,13 @@ def build_project_prompt(
 class ProjectCreate(BaseModel):
     name: str
     instructions: str = ""
+    private: bool = False
 
 
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     instructions: Optional[str] = None
+    private: Optional[bool] = None
 
 
 def _require(project_id: str) -> dict[str, Any]:
@@ -410,7 +440,9 @@ async def http_create_project(body: ProjectCreate) -> dict:
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="El nombre no puede estar vacío")
-    return await asyncio.to_thread(create_project, name, body.instructions)
+    return await asyncio.to_thread(
+        create_project, name, body.instructions, body.private
+    )
 
 
 @router.get("/{project_id}")
@@ -424,7 +456,11 @@ async def http_update_project(project_id: str, body: ProjectUpdate) -> dict:
     if name is not None and not name:
         raise HTTPException(status_code=422, detail="El nombre no puede estar vacío")
     project = await asyncio.to_thread(
-        update_project, project_id, name=name, instructions=body.instructions
+        update_project,
+        project_id,
+        name=name,
+        instructions=body.instructions,
+        private=body.private,
     )
     if project is None:
         raise HTTPException(status_code=404, detail="Proyecto no encontrado")
@@ -468,6 +504,7 @@ async def http_delete_file(project_id: str, file_id: str) -> dict:
 __all__ = [
     "build_project_prompt",
     "format_project_prompt",
+    "is_private",
     "router",
     "search_project",
 ]

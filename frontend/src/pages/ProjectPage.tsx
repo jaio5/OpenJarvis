@@ -66,6 +66,7 @@ export function ProjectPage() {
   const [name, setName] = useState('');
   const [instructions, setInstructions] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingPrivate, setSavingPrivate] = useState(false);
   const [uploading, setUploading] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -110,6 +111,25 @@ export function ProjectPage() {
       toast.error(`No se pudo guardar: ${e instanceof Error ? e.message : e}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Fork de Javi: la casilla de privado se guarda al momento.
+  const togglePrivate = async (value: boolean) => {
+    setSavingPrivate(true);
+    try {
+      const p = await updateProject(id, { private: value });
+      setProject(p);
+      await refreshProjects();
+      toast.success(
+        value
+          ? 'Proyecto privado: nunca usará modelos en la nube'
+          : 'El proyecto ya puede usar modelos en la nube',
+      );
+    } catch (e) {
+      toast.error(`No se pudo guardar: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setSavingPrivate(false);
     }
   };
 
@@ -245,6 +265,24 @@ export function ProjectPage() {
               className="px-3 py-2 rounded-lg text-sm outline-none resize-y"
               style={inputStyle}
             />
+          </label>
+          <label
+            className="flex items-start gap-2 text-xs cursor-pointer"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            <input
+              type="checkbox"
+              checked={!!project.private}
+              disabled={savingPrivate}
+              onChange={(e) => togglePrivate(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              Privado: nunca usar modelos en la nube
+              <span className="block text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                En «auto» todo se responde con modelos locales y un modelo en la nube elegido a mano se rechaza.
+              </span>
+            </span>
           </label>
           <div className="flex items-center justify-between">
             <span className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { TokenUsage, MessageTelemetry } from '../../types';
+import { routingLabel } from '../../lib/chat-telemetry';
 
 interface Props {
   usage?: TokenUsage;
@@ -32,10 +33,18 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
     parts.push(`${usage.completion_tokens} output tokens`);
   }
 
-  if (parts.length === 0 && !usage?.total_tokens) return null;
+  // Fork de Javi: etiqueta visible de qué modelo respondió y por qué.
+  const route = !isResearch && telemetry?.routing ? routingLabel(telemetry.routing) : null;
+
+  if (parts.length === 0 && !usage?.total_tokens && !route) return null;
 
   // Fallback: just show total tokens if no telemetry
-  const summary = parts.length > 0 ? parts.join(' - ') : `${usage!.total_tokens} tokens`;
+  const summary =
+    parts.length > 0
+      ? parts.join(' - ')
+      : usage?.total_tokens
+        ? `${usage.total_tokens} tokens`
+        : '';
 
   // Build expanded rows
   const rows: Array<{ label: string; value: string; color?: string }> = [];
@@ -81,6 +90,22 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
 
   return (
     <div style={{ borderTop: '1px solid var(--color-border-subtle)', marginTop: '0.375rem' }}>
+      {route && (
+        <div
+          className="text-[11px] pt-1 truncate"
+          data-testid="routing-label"
+          title={route.title}
+          style={{
+            color:
+              telemetry?.routing?.where === 'nube'
+                ? 'var(--color-accent)'
+                : 'var(--color-text-secondary)',
+            fontFamily: 'system-ui',
+          }}
+        >
+          {route.text}
+        </div>
+      )}
       {/* Collapsed row */}
       <button
         onClick={() => rows.length > 0 && setExpanded(!expanded)}

@@ -10,6 +10,7 @@ import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
   audioFromCompletionChunk,
   engineFromCompletionChunk,
+  routingFromCompletionChunk,
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
@@ -29,6 +30,7 @@ import { useSpeech } from '../../hooks/useSpeech';
 import type {
   ChatMessage,
   MessageTelemetry,
+  ChatRouting,
   ResearchSearchTrace,
   ResearchSource,
   TokenUsage,
@@ -321,6 +323,7 @@ export function InputArea() {
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let audioMeta: { url: string } | undefined;
     let routedEngine: string | undefined;
+    let routing: ChatRouting | undefined; // Fork de Javi: modelo que respondió
     const toolCalls: ToolCallInfo[] = [];
     const researchTraces: ResearchSearchTrace[] = [];
     const researchSourcesByRef = new Map<number, ResearchSource>();
@@ -539,6 +542,7 @@ export function InputArea() {
             if (data.complexity) complexity = data.complexity;
             audioMeta = audioFromCompletionChunk(data) ?? audioMeta;
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
+            routing = routingFromCompletionChunk(data) ?? routing; // Fork de Javi
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
               accumulatedContent += delta.content;
@@ -599,6 +603,7 @@ export function InputArea() {
         complexity_score: complexity?.score,
         complexity_tier: complexity?.tier,
         suggested_max_tokens: complexity?.suggested_max_tokens,
+        routing,
       };
       // audioMeta comes from the completion itself, above: the server sets it
       // only when this run produced audio.

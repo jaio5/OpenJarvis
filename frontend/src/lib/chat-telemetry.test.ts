@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { audioFromCompletionChunk, engineFromCompletionChunk, resolveChatEngine } from './chat-telemetry';
+import {
+  audioFromCompletionChunk,
+  engineFromCompletionChunk,
+  resolveChatEngine,
+  routingFromCompletionChunk,
+  routingLabel,
+} from './chat-telemetry';
 
 describe('chat engine telemetry', () => {
   it('reads the routed engine from the completion finish chunk', () => {
@@ -94,5 +100,68 @@ describe('audioFromCompletionChunk', () => {
     expect(audioFromCompletionChunk(null)).toBeUndefined();
     expect(audioFromCompletionChunk('nope')).toBeUndefined();
     expect(audioFromCompletionChunk({ audio: 'nope' })).toBeUndefined();
+  });
+});
+
+// Fork de Javi: qué modelo respondió y por qué.
+describe('routing del modo auto', () => {
+  it('lee el routing del primer chunk', () => {
+    expect(
+      routingFromCompletionChunk({
+        model: 'opencode-go/kimi-k3',
+        choices: [{ delta: { role: 'assistant' } }],
+        routing: {
+          model: 'opencode-go/kimi-k3',
+          where: 'nube',
+          reason: 'código complejo → nube',
+          role: 'code',
+        },
+      }),
+    ).toEqual({
+      model: 'opencode-go/kimi-k3',
+      where: 'nube',
+      reason: 'código complejo → nube',
+      role: 'code',
+    });
+  });
+
+  it('ignora chunks sin routing o mal formados', () => {
+    expect(routingFromCompletionChunk({ choices: [] })).toBeUndefined();
+    expect(routingFromCompletionChunk(null)).toBeUndefined();
+    expect(routingFromCompletionChunk({ routing: 'x' })).toBeUndefined();
+    expect(routingFromCompletionChunk({ routing: { where: 'nube' } })).toBeUndefined();
+    expect(
+      routingFromCompletionChunk({ routing: { model: 'qwen3:14b', where: 'raro' } }),
+    ).toEqual({ model: 'qwen3:14b', where: 'local', reason: '' });
+  });
+
+  it('pinta la etiqueta de nube con el motivo', () => {
+    const label = routingLabel({
+      model: 'opencode-go/kimi-k3',
+      where: 'nube',
+      reason: 'código complejo → nube',
+    });
+    expect(label.text).toBe('☁ opencode-go/kimi-k3 · código complejo');
+    expect(label.title).toContain('código complejo → nube');
+  });
+
+  it('en local solo detalla por qué no se usó la nube', () => {
+    expect(
+      routingLabel({ model: 'qwen3:14b', where: 'local', reason: 'general → local' }).text,
+    ).toBe('⌂ qwen3:14b · local');
+    expect(
+      routingLabel({
+        model: 'qwen3:14b',
+        where: 'local',
+        reason: 'privado: documentos adjuntos',
+      }).text,
+    ).toBe('⌂ qwen3:14b · privado: documentos adjuntos');
+    expect(
+      routingLabel({
+        model: 'qwen3:14b',
+        where: 'local',
+        reason: 'nube no disponible: clave no válida o caducada',
+      }).text,
+    ).toBe('⌂ qwen3:14b · nube no disponible: clave no válida o caducada');
   });
 });

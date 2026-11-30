@@ -59,6 +59,16 @@ export interface MessageTelemetry {
   complexity_score?: number;
   complexity_tier?: string;
   suggested_max_tokens?: number;
+  /** Fork de Javi: qué modelo respondió, dónde corre y por qué (modo auto). */
+  routing?: ChatRouting;
+}
+
+/** Fork de Javi: campo ``routing`` de los chunks SSE de /v1/chat/completions. */
+export interface ChatRouting {
+  model: string;
+  where: 'local' | 'nube';
+  reason: string;
+  role?: string;
 }
 
 export interface TimeRange {

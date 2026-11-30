@@ -263,14 +263,88 @@ def _mark_action_request(request_body) -> None:
         ACTION_REQUEST.set(True)
 
 
-async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool]:
+def _has_documents(request_body) -> bool:
+    """Fork de Javi: algún mensaje de la conversación trae documentos."""
+    for m in request_body.messages or []:
+        content = m.content if isinstance(m.content, str) else str(m.content or "")
+        if "<documento" in content.lower():
+            return True
+    return False
+
+
+def _has_any_images(request_body) -> bool:
+    """Fork de Javi: algún mensaje de la conversación trae imágenes."""
+    return any(getattr(m, "images", None) for m in request_body.messages or [])
+
+
+def _project_is_private(project_id: str | None) -> bool:
+    """Fork de Javi: proyecto marcado como privado (si falla, se asume que sí)."""
+    if not project_id:
+        return False
+    try:
+        from openjarvis.server.projects_router import is_private
+
+        return is_private(project_id)
+    except Exception:
+        logging.getLogger("openjarvis.server").warning(
+            "No se pudo leer si el proyecto %s es privado; lo trato como privado",
+            project_id,
+            exc_info=True,
+        )
+        return True
+
+
+def _cloud_unavailable_reason(engine: Any) -> str:
+    """Fork de Javi: por qué no hay modelos de OpenCode (sin claves)."""
+    from openjarvis.engine.multi import MultiEngine
+
+    inner = engine
+    # Quita las capas (telemetría, guardarraíles) hasta llegar al MultiEngine.
+    for _ in range(5):
+        if isinstance(inner, MultiEngine):
+            break
+        inner = getattr(inner, "_inner", None) or getattr(inner, "_engine", None)
+    engines = inner._engines if isinstance(inner, MultiEngine) else None
+    if not isinstance(engines, (list, tuple)):
+        return "OpenCode no configurado"
+    reasons: list[str] = []
+    for _key, eng in engines:
+        prefix = getattr(eng, "model_prefix", None)
+        if not isinstance(prefix, str) or not auto_model.is_cloud_id(prefix):
+            continue
+        if getattr(eng, "has_key", False) is not True:
+            reasons.append("sin clave")
+        else:
+            error = getattr(eng, "last_error", "")
+            reasons.append(error if isinstance(error, str) and error else "sin modelos")
+    if not reasons:
+        return "OpenCode no configurado"
+    # "clave no válida o caducada" es más útil que "sin clave" del otro motor.
+    for r in reasons:
+        if r != "sin clave":
+            return r
+    return reasons[0]
+
+
+def _private_cloud_error(model: str) -> str:
+    return (
+        f"Este proyecto es privado: no se pueden usar modelos en la nube "
+        f"({model}). Elige un modelo local o «auto»."
+    )
+
+
+async def _resolve_auto_model(
+    request: Request, request_body
+) -> tuple[str, bool, dict]:
     """Pick a concrete model for ``model="auto"`` (see ``auto_model``).
 
-    Returns ``(model, plain_chat)``. ``plain_chat`` is True for code questions
-    that don't ask to touch files: they go straight to the code model without
-    the agent's tools, because qwen2.5-coder otherwise answers with a
-    file_write call instead of the code.
+    Returns ``(model, plain_chat, routing)``. ``plain_chat`` is True for code
+    questions that don't ask to touch files: they go straight to the code
+    model without the agent's tools, because qwen2.5-coder otherwise answers
+    with a file_write call instead of the code. ``routing`` dice qué modelo
+    se eligió, dónde corre y por qué (fork de Javi).
     """
+    log = logging.getLogger("openjarvis.server")
     query = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
@@ -278,30 +352,59 @@ async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool
             break
     engine = request.app.state.engine
     try:
-        installed = await asyncio.to_thread(engine.list_models)
+        installed = list(await asyncio.to_thread(engine.list_models))
     except Exception:
-        logging.getLogger("openjarvis.server").warning(
-            "auto: no se pudo listar modelos", exc_info=True
-        )
+        log.warning("auto: no se pudo listar modelos", exc_info=True)
         installed = []
     fallback = getattr(request.app.state, "model", "") or ""
-    chosen, role = auto_model.pick_model(
-        query,
-        list(installed),
-        fallback=fallback,
-        has_images=_last_user_has_images(request_body),
-    )
-    logging.getLogger("openjarvis.server").info(
-        "auto: rol=%s -> modelo=%s", role, chosen
-    )
+    has_images = _last_user_has_images(request_body)
+    role = auto_model.classify(query, has_images=has_images)
     plain_chat = bool(auto_model.hidden_tools_for(role, query))
-    if chosen and auto_model.is_cloud_id(chosen):
-        from openjarvis.engine.multi import CLOUD_FALLBACK_MODEL
+    agent = getattr(request.app.state, "agent", None)
+    to_agent = (
+        agent is not None
+        and not request_body.tools
+        and not plain_chat
+        and not has_images
+        and (not request_body.stream or bool(getattr(agent, "_tools", None)))
+    )
+    private = await asyncio.to_thread(_project_is_private, request_body.project_id)
+    unavailable = ""
+    if not any(auto_model.is_cloud_id(m) for m in installed):
+        unavailable = await asyncio.to_thread(_cloud_unavailable_reason, engine)
+    routing = auto_model.decide(
+        query,
+        installed,
+        fallback=fallback,
+        has_images=_has_any_images(request_body),
+        has_documents=_has_documents(request_body),
+        private_project=private,
+        to_agent=to_agent,
+        cloud_unavailable_reason=unavailable,
+        last_has_images=has_images,
+    )
+    if not routing.model:
+        routing.model = fallback
+        routing.where = auto_model.where_for(fallback)
+    log.info(
+        "auto: rol=%s -> modelo=%s (%s, %s)",
+        routing.role,
+        routing.model,
+        routing.where,
+        routing.reason,
+    )
+    # Como antes: sin herramientas solo si el modelo elegido es el de código
+    # (o el de la nube para código) y no se piden archivos.
+    plain_chat = bool(auto_model.hidden_tools_for(routing.role, query))
+    info = routing.as_dict()
+    if routing.where == "nube":
+        from openjarvis.engine.multi import CLOUD_FALLBACK_INFO, CLOUD_FALLBACK_MODEL
 
-        local = auto_model.local_fallback(list(installed), fallback)
+        local = auto_model.local_fallback(installed, fallback)
         if local:
             CLOUD_FALLBACK_MODEL.set(local)
-    return (chosen or fallback), plain_chat
+            CLOUD_FALLBACK_INFO.set(info)
+    return routing.model, plain_chat, info
 
 
 def _last_user_has_images(request_body) -> bool:
@@ -325,8 +428,21 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
 
         THINK_MODE.set(True)
     if model == auto_model.AUTO_MODEL_ID:
-        model, plain_chat = await _resolve_auto_model(request, request_body)
+        model, plain_chat, routing = await _resolve_auto_model(request, request_body)
         request_body.model = model
+    else:
+        routing = auto_model.manual_routing(model).as_dict()
+        # Fork de Javi: un proyecto privado nunca usa la nube, ni a mano.
+        if auto_model.is_cloud_id(model) and await asyncio.to_thread(
+            _project_is_private, request_body.project_id
+        ):
+            message = _private_cloud_error(model)
+            logging.getLogger("openjarvis.server").info(
+                "Rechazado %s en el proyecto privado %s", model, request_body.project_id
+            )
+            if request_body.stream:
+                return _error_stream(model, message, routing)
+            raise HTTPException(status_code=400, detail=message)
     # Fork de Javi: el agente solo recibe el texto del último mensaje, así
     # que una imagen va por el chat directo (con el modelo de visión en auto).
     if _last_user_has_images(request_body):
@@ -461,6 +577,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 app_config=config,
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                routing=routing,
             )
         if use_server_agent:
             return await _handle_agent_stream(
@@ -471,6 +588,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 trace_store=getattr(request.app.state, "trace_store", None),
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                routing=routing,
             )
         return await _handle_stream(
             engine,
@@ -481,6 +599,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             app_config=config,
             bus=getattr(request.app.state, "bus", None),
             memory_service=getattr(request.app.state, "memory_service", None),
+            routing=routing,
         )
 
     # Non-streaming: use agent if available, otherwise direct engine call.
@@ -898,6 +1017,44 @@ def _handle_agent(
     )
 
 
+def _sse_with_routing(chunk: ChatCompletionChunk, routing: dict | None) -> str:
+    """Fork de Javi: chunk SSE con ``routing`` (modelo, dónde y por qué)."""
+    import json as _json
+
+    data = _json.loads(chunk.model_dump_json())
+    if routing:
+        data["routing"] = dict(routing)
+    return f"data: {_json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _error_stream(model: str, message: str, routing: dict | None) -> StreamingResponse:
+    """Fork de Javi: responde con un error legible dentro del stream."""
+    chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+
+    async def generate():
+        first = ChatCompletionChunk(
+            id=chunk_id,
+            model=model,
+            choices=[StreamChoice(delta=DeltaMessage(role="assistant"))],
+        )
+        yield _sse_with_routing(first, routing)
+        body = ChatCompletionChunk(
+            id=chunk_id,
+            model=model,
+            choices=[
+                StreamChoice(delta=DeltaMessage(content=message), finish_reason="stop")
+            ],
+        )
+        yield f"data: {body.model_dump_json()}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
 async def _handle_agent_stream(
     agent,
     model: str,
@@ -907,6 +1064,7 @@ async def _handle_agent_stream(
     trace_store=None,
     bus=None,
     memory_service=None,
+    routing: dict | None = None,
 ):
     """Run the configured agent and return its result as an SSE response.
 
@@ -920,6 +1078,7 @@ async def _handle_agent_stream(
     ``_handle_stream_tools`` so their raw tool-call deltas are preserved.
     """
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    routing = routing or auto_model.manual_routing(model).as_dict()
     query_text = ""
     for message in reversed(req.messages):
         if message.role == "user" and message.content:
@@ -932,7 +1091,7 @@ async def _handle_agent_stream(
             model=model,
             choices=[StreamChoice(delta=DeltaMessage(role="assistant"))],
         )
-        yield f"data: {first_chunk.model_dump_json()}\n\n"
+        yield _sse_with_routing(first_chunk, routing)
 
         try:
             response = await asyncio.to_thread(
@@ -988,6 +1147,9 @@ async def _handle_agent_stream(
         finish_data["usage"] = response.usage.model_dump()
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
+        # Fork de Javi: routing final (cambia si la nube falló y respondió
+        # el modelo local de reserva).
+        finish_data["routing"] = dict(routing)
         # ``_handle_agent`` already decided whether THIS run produced audio.
         # Streaming used to drop that, leaving clients no way to tell a digest
         # reply from any other, so the desktop UI asked /api/digest instead --
@@ -1023,6 +1185,7 @@ async def _handle_stream_tools(
     app_config=None,
     bus=None,
     memory_service=None,
+    routing: dict | None = None,
 ):
     """Stream a raw OpenAI-compat function-calling response via SSE.
 
@@ -1040,6 +1203,7 @@ async def _handle_stream_tools(
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    routing = routing or auto_model.manual_routing(model).as_dict()
     use_cloud = await asyncio.to_thread(_uses_direct_cloud_router, engine, model)
     telemetry_engine = (
         "cloud" if use_cloud else (_engine_key_for_model(engine, model) or "ollama")
@@ -1058,7 +1222,7 @@ async def _handle_stream_tools(
             model=model,
             choices=[StreamChoice(delta=DeltaMessage(role="assistant"))],
         )
-        yield f"data: {first_chunk.model_dump_json()}\n\n"
+        yield _sse_with_routing(first_chunk, routing)
 
         finish_reason = "stop"
         try:
@@ -1126,6 +1290,7 @@ async def _handle_stream_tools(
         finish_dict["telemetry"]["engine"] = telemetry_engine
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
+        finish_dict["routing"] = dict(routing)  # Fork de Javi
         yield f"data: {_json.dumps(finish_dict)}\n\n"
         if full_content:
             _record_completed_exchange(
@@ -1154,6 +1319,7 @@ async def _handle_stream(
     app_config=None,
     bus=None,
     memory_service=None,
+    routing: dict | None = None,
 ):
     """Stream response using SSE format.
 
@@ -1169,6 +1335,7 @@ async def _handle_stream(
     messages = _to_messages(req.messages)
     messages = _ensure_identity_prompt(messages, app_config)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    routing = routing or auto_model.manual_routing(model).as_dict()
 
     # Last user message — recorded as the trace query.
     query_text = ""
@@ -1200,7 +1367,7 @@ async def _handle_stream(
                 )
             ],
         )
-        yield f"data: {first_chunk.model_dump_json()}\n\n"
+        yield _sse_with_routing(first_chunk, routing)
 
         try:
             # Cloud models → direct cloud API (reads keys from disk).
@@ -1335,6 +1502,7 @@ async def _handle_stream(
 
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
+        finish_dict["routing"] = dict(routing)  # Fork de Javi
 
         yield f"data: {_json.dumps(finish_dict)}\n\n"
         yield "data: [DONE]\n\n"

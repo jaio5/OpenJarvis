@@ -11,6 +11,8 @@ export interface Project {
   id: string;
   name: string;
   instructions: string;
+  /** Fork de Javi: privado = «auto» nunca usa modelos en la nube. */
+  private?: boolean;
   /** Milisegundos desde epoch. */
   created_at: number;
   updated_at: number;
@@ -61,7 +63,7 @@ export async function createProject(name: string, instructions = ''): Promise<Pr
 
 export async function updateProject(
   id: string,
-  changes: { name?: string; instructions?: string },
+  changes: { name?: string; instructions?: string; private?: boolean },
 ): Promise<Project> {
   return json<Project>(
     await apiFetch(`/v1/projects/${encodeURIComponent(id)}`, {

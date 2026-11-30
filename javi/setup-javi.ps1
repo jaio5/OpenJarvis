@@ -227,8 +227,8 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
 #
 # También vale un modelo en la nube de OpenCode (Ajustes > OpenCode), por
 # ejemplo code = "opencode-go/kimi-k3". Si la nube falla, Artemisa vuelve
-# sola al modelo local de "general". Sin un rol que lo nombre, "auto" nunca
-# usa la nube.
+# sola al modelo local de "general". Lo normal es dejar aquí modelos locales
+# y que la sección [cloud] de abajo decida cuándo merece la pena la nube.
 
 [roles]
 code = "$($roles.code)"
@@ -242,6 +242,31 @@ vision = "$($roles.vision)"
 # code = ["arduino", "esp32", "roblox"]
 code = []
 reasoning = []
+
+# Nube para lo difícil (OpenCode Go). Con "auto", van a la nube:
+#   - código o razonamiento con complejidad >= min_complexity (0.0 a 1.0;
+#     una pregunta corta ronda 0.1-0.2, un encargo largo de varios pasos 0.4+);
+#   - órdenes al agente con herramientas largas o de varios pasos.
+# Lo rápido, lo general y las imágenes siguen siempre en local.
+# Privacidad (manda sobre todo lo anterior): con documentos adjuntos,
+# imágenes o en un proyecto marcado como privado, NUNCA se usa la nube.
+# Si la nube no está disponible (sin clave, clave caducada, sin red) se usa
+# el modelo local sin errores. Pon enabled = false para no usarla nunca.
+[cloud]
+enabled = true
+min_complexity = 0.35
+# Modelo fijo por tipo de tarea (opcional; si no está disponible se usa la
+# lista de preferencia). Sin prefijo se entiende OpenCode Go (opencode-go/...);
+# para OpenCode Zen (pago por uso) escribe el id completo: "opencode/...".
+# code = "opencode-go/kimi-k3"
+# reasoning = "opencode-go/deepseek-v4-pro"
+# agent = "opencode-go/kimi-k3"
+
+# Preferencia por tipo: se usa el primero que ofrezca tu suscripción.
+[cloud.prefer]
+code = ["kimi-k3", "glm-5.3", "deepseek-v4-pro", "qwen3.8-max"]
+reasoning = ["deepseek-v4-pro", "kimi-k3", "glm-5.3", "qwen3.8-max"]
+agent = ["kimi-k3", "glm-5.3", "qwen3.8-max", "deepseek-v4-pro"]
 "@
     [IO.File]::WriteAllText((Join-Path $ConfigDir 'model_roles.toml'), $rolesToml, $utf8)
     Ok "Configuración escrita en $ConfigDir (copia de la anterior en *.anterior)"
