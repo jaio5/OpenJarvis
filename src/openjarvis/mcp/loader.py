@@ -36,6 +36,9 @@ def load_mcp_tools_from_config(
     *,
     allowed_names: Optional[set[str]] = None,
     config_dir: Optional[Path] = None,
+    confirm_by_default: bool = False,
+    stdio_timeout: Optional[float] = None,
+    http_timeout: Optional[float] = None,
 ) -> tuple[list["BaseTool"], list["MCPClient"]]:
     """Load tools from every server in ``mcp_cfg.servers``.
 
@@ -53,6 +56,11 @@ def load_mcp_tools_from_config(
     ``allowed_names`` is an outer filter applied after each server's
     own include/exclude filter. Pass the caller's `--tools`/`enabled`
     list to honour CLI scoping; pass ``None`` to take every tool.
+
+    Fork de Javi: ``confirm_by_default`` marca las herramientas descubiertas
+    con ``requires_confirmation`` (campana de aprobaciones) salvo en los
+    servidores con ``"auto_approve": true``. Las entradas con
+    ``"enabled": false`` se saltan y ``env`` se pasa al proceso stdio.
 
     Returns ``([], [])`` when mcp is disabled or no servers are
     configured — no exception, no warning.
@@ -98,15 +106,32 @@ def load_mcp_tools_from_config(
         try:
             cfg = json.loads(server_cfg) if isinstance(server_cfg, str) else server_cfg
             name = cfg.get("name", "<unnamed>")
+            if cfg.get("enabled", True) is False:
+                continue
             url = cfg.get("url")
             token = cfg.get("token")
             command = cfg.get("command", "")
             args = cfg.get("args", [])
 
+            env = cfg.get("env") or None
+            http_kwargs: dict[str, Any] = {}
+            if http_timeout:
+                http_kwargs = {
+                    "connect_timeout": http_timeout,
+                    "request_timeout": http_timeout,
+                }
+            stdio_kwargs: dict[str, Any] = {}
+            if stdio_timeout:
+                stdio_kwargs["response_timeout"] = stdio_timeout
+
             if url:
-                transport = StreamableHTTPTransport(url=url, token=token)
+                transport = StreamableHTTPTransport(url=url, token=token, **http_kwargs)
             elif command:
-                transport = StdioTransport(command=[command] + args)
+                if env:
+                    stdio_kwargs["env"] = {str(k): str(v) for k, v in env.items()}
+                transport = StdioTransport(
+                    command=[command] + list(args), **stdio_kwargs
+                )
             else:
                 logger.warning(
                     "MCP server '%s' has neither 'url' nor 'command' — skipping",
@@ -148,6 +173,9 @@ def load_mcp_tools_from_config(
                 discovered = [t for t in discovered if t.spec.name not in exclude_tools]
             if allowed_names:
                 discovered = [t for t in discovered if t.spec.name in allowed_names]
+            if confirm_by_default and not cfg.get("auto_approve", False):
+                for tool in discovered:
+                    tool.spec.requires_confirmation = True
 
             tools.extend(discovered)
             logger.info(

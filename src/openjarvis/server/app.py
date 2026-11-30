@@ -503,6 +503,10 @@ def create_app(
     from openjarvis.server.attachments_router import router as attachments_router
 
     app.include_router(attachments_router)
+    # Fork de Javi: conectores MCP configurables desde la app.
+    from openjarvis.server.mcp_routes import router as mcp_router
+
+    app.include_router(mcp_router)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup
