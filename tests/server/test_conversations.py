@@ -168,7 +168,7 @@ class TestCrud:
             json={"conversations": [_conv(title="Local"), _conv("c2")]},
         )
         assert r.status_code == 200
-        assert r.json() == {"imported": ["c2"], "skipped": ["c1"]}
+        assert r.json() == {"imported": ["c2"], "skipped": ["c1"], "errors": []}
         assert client.get("/v1/conversations/c1").json()["title"] == "Del servidor"
         r = client.post(
             "/v1/conversations/import",
@@ -230,3 +230,96 @@ class TestLocalOnly:
         remote = TestClient(app, client=("192.168.1.50", 5000))
         assert remote.get("/v1/conversations").status_code == 403
         assert remote.get("/v1/conversations/search", params={"q": "x"}).status_code == 403
+
+
+class TestTombstonesAndDbId:
+    """Fork de Javi: pruebas positivas de borrado e identidad de la BD."""
+
+    def test_delete_leaves_tombstone_listed_on_demand(self, client):
+        client.put("/v1/conversations/c1", json=_conv())
+        client.put("/v1/conversations/c2", json=_conv("c2"))
+        assert client.delete("/v1/conversations/c1").status_code == 200
+        body = client.get(
+            "/v1/conversations", params={"include_deleted_ids": "true"}
+        ).json()
+        assert [c["id"] for c in body["conversations"]] == ["c2"]
+        assert body["deletedIds"] == ["c1"]
+        # Sin pedirlo no se manda la lista (respuesta compatible).
+        assert "deletedIds" not in client.get("/v1/conversations").json()
+
+    def test_delete_of_unknown_id_also_leaves_tombstone(self, client):
+        assert client.delete("/v1/conversations/nunca").status_code == 404
+        body = client.get(
+            "/v1/conversations", params={"include_deleted_ids": "true"}
+        ).json()
+        assert body["deletedIds"] == ["nunca"]
+
+    def test_upload_after_delete_removes_tombstone(self, client):
+        client.put("/v1/conversations/c1", json=_conv())
+        client.delete("/v1/conversations/c1")
+        client.put("/v1/conversations/c1", json=_conv())
+        body = client.get(
+            "/v1/conversations", params={"include_deleted_ids": "true"}
+        ).json()
+        assert body["deletedIds"] == []
+        assert [c["id"] for c in body["conversations"]] == ["c1"]
+
+    def test_db_id_is_stable_and_changes_when_db_is_recreated(self, client, _tmp_db):
+        first = client.get("/v1/conversations").json()["dbId"]
+        assert isinstance(first, str) and len(first) >= 16
+        assert client.get("/v1/conversations").json()["dbId"] == first
+        (_tmp_db / "conversations.db").unlink()
+        second = client.get("/v1/conversations").json()["dbId"]
+        assert second and second != first
+
+
+class TestPartialImport:
+    """Fork de Javi: una conversación mala no tumba el lote entero."""
+
+    def test_invalid_conversation_is_reported_and_the_rest_imported(self, client):
+        bad = _conv("malo")
+        bad["messages"][0]["role"] = "system"
+        r = client.post(
+            "/v1/conversations/import",
+            json={"conversations": [_conv("c1"), bad, "basura", _conv("c2")]},
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["imported"] == ["c1", "c2"]
+        assert data["skipped"] == []
+        errors = {e["index"]: e for e in data["errors"]}
+        assert errors[1]["id"] == "malo"
+        assert "role" in errors[1]["detail"]
+        assert errors[2]["id"] is None
+        ids = [c["id"] for c in client.get("/v1/conversations").json()["conversations"]]
+        assert sorted(ids) == ["c1", "c2"]
+
+    def test_duplicate_ids_in_batch(self, client):
+        dup_msgs = _conv("c3")
+        dup_msgs["messages"][1]["id"] = "u1"
+        r = client.post(
+            "/v1/conversations/import",
+            json={
+                "conversations": [_conv("c1"), _conv("c1", title="Otra"), dup_msgs],
+                "overwrite": True,
+            },
+        )
+        data = r.json()
+        assert r.status_code == 200
+        assert data["imported"] == ["c1"]
+        assert [e["id"] for e in data["errors"]] == ["c1", "c3"]
+        assert client.get("/v1/conversations/c1").json()["title"] == "Receta"
+        assert client.get("/v1/conversations/c3").status_code == 404
+
+    def test_failed_item_leaves_nothing_half_written(self, client):
+        client.put("/v1/conversations/c1", json=_conv(title="Bueno"))
+        bad = _conv("c1", title="Roto")
+        bad["messages"] = [_msg("x", "user", "hola"), {"id": "y", "role": "robot"}]
+        r = client.post(
+            "/v1/conversations/import",
+            json={"conversations": [bad], "overwrite": True},
+        )
+        assert r.json()["imported"] == []
+        got = client.get("/v1/conversations/c1").json()
+        assert got["title"] == "Bueno"
+        assert [m["id"] for m in got["messages"]] == ["u1", "a1"]

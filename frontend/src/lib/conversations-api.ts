@@ -33,11 +33,31 @@ async function json<T>(res: Response): Promise<T> {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export async function fetchAllConversations(): Promise<Conversation[]> {
-  const data = await json<{ conversations: Conversation[] }>(
-    await apiFetch('/v1/conversations?include_messages=true'),
-  );
-  return data.conversations;
+/**
+ * Fork de Javi: foto completa del servidor para sincronizar.
+ *
+ * - `dbId`: identidad de la base de datos del servidor (cambia si se borra o
+ *   se recrea). `null` si el servidor es antiguo y no lo manda.
+ * - `deletedIds`: lápidas, prueba positiva de que esas conversaciones se
+ *   borraron en el servidor. `null` si el servidor no las conoce.
+ */
+export interface ConversationSnapshot {
+  conversations: Conversation[];
+  dbId: string | null;
+  deletedIds: string[] | null;
+}
+
+export async function fetchConversationSnapshot(): Promise<ConversationSnapshot> {
+  const data = await json<{
+    conversations: Conversation[];
+    dbId?: string;
+    deletedIds?: string[];
+  }>(await apiFetch('/v1/conversations?include_messages=true&include_deleted_ids=true'));
+  return {
+    conversations: data.conversations,
+    dbId: typeof data.dbId === 'string' && data.dbId ? data.dbId : null,
+    deletedIds: Array.isArray(data.deletedIds) ? data.deletedIds : null,
+  };
 }
 
 export async function putConversation(conv: Conversation): Promise<void> {
@@ -50,11 +70,29 @@ export async function putConversation(conv: Conversation): Promise<void> {
   );
 }
 
-/** Sube varias de golpe. Con `overwrite`, sustituye las que ya existan. */
+/** Fork de Javi: una conversación del lote que el servidor no aceptó. */
+export interface ImportError {
+  index: number;
+  id: string | null;
+  detail: string;
+}
+
+export interface ImportResult {
+  imported: string[];
+  skipped: string[];
+  /** Ausente en servidores antiguos (que fallaban el lote entero). */
+  errors?: ImportError[];
+}
+
+/**
+ * Sube varias de golpe. Con `overwrite`, sustituye las que ya existan.
+ * Fork de Javi: el servidor importa una a una y devuelve en `errors` las que
+ * no pudo; el resto quedan importadas.
+ */
 export async function importConversations(
   conversations: Conversation[],
   overwrite = false,
-): Promise<{ imported: string[]; skipped: string[] }> {
+): Promise<ImportResult> {
   return json(
     await apiFetch('/v1/conversations/import', {
       method: 'POST',
