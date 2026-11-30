@@ -167,3 +167,33 @@ def test_executor_respects_hidden_tools():
     finally:
         HIDDEN_TOOLS.reset(token)
     assert names == ["think"]
+
+
+# --- Fork de Javi: OpenCode en modo auto -------------------------------------
+
+
+def test_cloud_models_never_picked_by_heuristic(roles_file):
+    installed = ["opencode-go/qwen3.8-max", "llama3.2:3b"]
+    model, _ = auto_model.pick_model("hola", installed, fallback="")
+    assert model == "llama3.2:3b"
+
+
+def test_role_can_name_cloud_model(roles_file):
+    roles_file.write_text(
+        ROLES.replace('code = "qwen2.5-coder:14b"', 'code = "opencode-go/kimi-k3"'),
+        encoding="utf-8",
+    )
+    installed = INSTALLED + ["opencode-go/kimi-k3"]
+    model, role = auto_model.pick_model(
+        "programa un script en python", installed, fallback=""
+    )
+    assert (model, role) == ("opencode-go/kimi-k3", "code")
+    assert auto_model.local_fallback(installed) == "qwen3:14b"
+
+
+def test_opencode_ids_not_openrouter():
+    from openjarvis.server.cloud_router import get_provider
+
+    assert get_provider("opencode/kimi-k3") is None
+    assert get_provider("opencode-go/kimi-k3") is None
+    assert get_provider("meta-llama/llama-3-8b") == "openrouter"

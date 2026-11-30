@@ -38,6 +38,7 @@ import {
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { GithubUpdate } from '../components/GithubUpdate';
+import { OpenCodeStatus } from '../components/OpenCodeSettings';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -654,6 +655,22 @@ export function SettingsPage() {
                 <CloudProviderStatus label="OpenRouter" keyName="OPENROUTER_API_KEY" />
                 <CloudProviderStatus label="Atlas Cloud" keyName="ATLASCLOUD_API_KEY" />
               </div>
+            </SettingRow>
+          </Section>
+
+          {/* Fork de Javi: OpenCode Zen y Go */}
+          <Section title="OpenCode">
+            <SettingRow
+              label="Estado"
+              description="Modelos en la nube de OpenCode. Si no pegas clave, se usa la sesión de OpenCode de este PC."
+            >
+              <OpenCodeStatus />
+            </SettingRow>
+            <SettingRow label="OpenCode Go" description="Suscripción mensual (Kimi, GLM, DeepSeek, Qwen…)">
+              <ApiKeyInput keyName="OPENCODE_GO_API_KEY" placeholder="sk-..." />
+            </SettingRow>
+            <SettingRow label="OpenCode Zen" description="Pago por uso (Claude, GPT, Gemini, Kimi…)">
+              <ApiKeyInput keyName="OPENCODE_API_KEY" placeholder="sk-..." />
             </SettingRow>
           </Section>
 

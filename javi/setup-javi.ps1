@@ -224,6 +224,11 @@ Instálalas con este comando (descarga grande y pide permiso de administrador) y
 # Puedes poner cualquier modelo instalado en Ollama, incluidos los de
 # Hugging Face (ollama pull hf.co/usuario/modelo:Q4_K_M).
 # Se relee solo al guardar; no hace falta reiniciar.
+#
+# También vale un modelo en la nube de OpenCode (Ajustes > OpenCode), por
+# ejemplo code = "opencode-go/kimi-k3". Si la nube falla, Artemisa vuelve
+# sola al modelo local de "general". Sin un rol que lo nombre, "auto" nunca
+# usa la nube.
 
 [roles]
 code = "$($roles.code)"

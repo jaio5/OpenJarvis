@@ -26,6 +26,9 @@ _HOST_MAP: Dict[str, str | None] = {
     "apple_fm": "apple_fm_host",
     "lemonade": "lemonade_host",
     "cloud": None,
+    # Fork de Javi: OpenCode Zen/Go, host fijo en la nube.
+    "opencode": None,
+    "opencode_go": None,
     "litellm": None,
     "gemma_cpp": None,
     # In-process: drives the Apple FM SDK directly, so there is no host.

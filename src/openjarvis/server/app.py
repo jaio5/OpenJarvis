@@ -495,6 +495,10 @@ def create_app(
     from openjarvis.server.javi_update import router as javi_update_router
 
     app.include_router(javi_update_router)
+    # Fork de Javi: OpenCode Zen/Go.
+    from openjarvis.server.opencode_routes import router as opencode_router
+
+    app.include_router(opencode_router)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup

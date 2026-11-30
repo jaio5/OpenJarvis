@@ -197,6 +197,12 @@ async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool
         "auto: rol=%s -> modelo=%s", role, chosen
     )
     plain_chat = bool(auto_model.hidden_tools_for(role, query))
+    if chosen and auto_model.is_cloud_id(chosen):
+        from openjarvis.engine.multi import CLOUD_FALLBACK_MODEL
+
+        local = auto_model.local_fallback(list(installed), fallback)
+        if local:
+            CLOUD_FALLBACK_MODEL.set(local)
     return (chosen or fallback), plain_chat
 
 
@@ -1271,7 +1277,8 @@ async def list_models(request: Request) -> ModelListResponse:
                 id=mid,
                 owned_by=(
                     _engine_key_for_model(engine, mid)
-                    if _engine_key_for_model(engine, mid) in ("litellm", "nim")
+                    if _engine_key_for_model(engine, mid)
+                    in ("litellm", "nim", "opencode", "opencode_go")
                     else "openjarvis"
                 ),
             )
@@ -1391,6 +1398,16 @@ async def reload_cloud_engine(request: Request):
                         if len(val) >= 2:
                             val = val[1:-1]
                     os.environ[k.strip()] = val
+
+    # Fork de Javi: las claves de OpenCode llegan por aquí desde la app.
+    try:
+        from openjarvis.server.opencode_routes import refresh_opencode_engines
+
+        await asyncio.to_thread(refresh_opencode_engines, request.app)
+    except Exception:
+        logging.getLogger("openjarvis.server").warning(
+            "No se pudieron recargar los motores de OpenCode", exc_info=True
+        )
 
     # Try to build a fresh CloudEngine.
     try:

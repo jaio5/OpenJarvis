@@ -2,15 +2,35 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List
 
 from openjarvis.core.types import Message
-from openjarvis.engine._base import InferenceEngine
+from openjarvis.engine._base import EngineConnectionError, InferenceEngine
 from openjarvis.engine._stubs import StreamChunk
 
 logger = logging.getLogger(__name__)
+
+# Fork de Javi: modelo local al que volver si un modelo de la nube (OpenCode)
+# falla antes de responder. Lo fija el modo "auto" por petición; asyncio y
+# to_thread copian el contexto, así que llega también al hilo del agente.
+CLOUD_FALLBACK_MODEL: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "CLOUD_FALLBACK_MODEL", default=""
+)
+_FALLBACK_PREFIXES = ("opencode/", "opencode-go/")
+
+
+def _fallback_for(model: str, exc: Exception) -> str:
+    """Devuelve el modelo local de reserva si *exc* justifica usarlo."""
+    fb = CLOUD_FALLBACK_MODEL.get()
+    if not fb or fb == model or not model.startswith(_FALLBACK_PREFIXES):
+        return ""
+    if not isinstance(exc, (EngineConnectionError, ValueError)):
+        return ""
+    logger.warning("%s falló (%s); vuelvo al modelo local %s", model, exc, fb)
+    return fb
 
 
 class MultiEngine(InferenceEngine):
@@ -88,13 +108,25 @@ class MultiEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        return self._engine_for(model).generate(
-            messages,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            **kwargs,
-        )
+        try:
+            return self._engine_for(model).generate(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
+        except Exception as exc:
+            fb = _fallback_for(model, exc)
+            if not fb:
+                raise
+            return self._engine_for(fb).generate(
+                messages,
+                model=fb,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
 
     async def stream(
         self,
@@ -105,9 +137,25 @@ class MultiEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
-        async for token in self._engine_for(model).stream(
+        sent = False
+        try:
+            async for token in self._engine_for(model).stream(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            ):
+                sent = True
+                yield token
+            return
+        except Exception as exc:
+            fb = "" if sent else _fallback_for(model, exc)
+            if not fb:
+                raise
+        async for token in self._engine_for(fb).stream(
             messages,
-            model=model,
+            model=fb,
             temperature=temperature,
             max_tokens=max_tokens,
             **kwargs,
@@ -122,8 +170,20 @@ class MultiEngine(InferenceEngine):
         **kwargs: Any,
     ) -> AsyncIterator["StreamChunk"]:
         """Delegate stream_full() to the engine that owns the model."""
-        engine = self._engine_for(model)
-        async for chunk in engine.stream_full(messages, model=model, **kwargs):
+        sent = False
+        try:
+            engine = self._engine_for(model)
+            async for chunk in engine.stream_full(messages, model=model, **kwargs):
+                sent = True
+                yield chunk
+            return
+        except Exception as exc:
+            fb = "" if sent else _fallback_for(model, exc)
+            if not fb:
+                raise
+        async for chunk in self._engine_for(fb).stream_full(
+            messages, model=fb, **kwargs
+        ):
             yield chunk
 
     def list_models(self) -> List[str]:

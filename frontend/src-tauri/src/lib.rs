@@ -2190,6 +2190,9 @@ const MANAGED_CLOUD_KEY_NAMES: &[&str] = &[
     "ATLASCLOUD_API_KEY",
     "MINIMAX_API_KEY",
     "TAVILY_API_KEY",
+    // Fork de Javi: OpenCode Zen (pago por uso) y OpenCode Go (suscripción).
+    "OPENCODE_API_KEY",
+    "OPENCODE_GO_API_KEY",
 ];
 
 /// Legacy path used by older desktop builds. New saves never write here.

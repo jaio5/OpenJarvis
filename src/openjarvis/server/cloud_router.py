@@ -79,6 +79,10 @@ def get_provider(model: str) -> str | None:
     # Provider-qualified IDs (e.g. "openai/gpt-oss-20b") still route to cloud.
     if model == "gpt-oss" or model.startswith(("gpt-oss:", "gpt-oss-")):
         return None
+    # Fork de Javi: los modelos de OpenCode los sirve su propio motor dentro
+    # del MultiEngine (engine/opencode.py), no el router directo a la nube.
+    if model.startswith(("opencode/", "opencode-go/")):
+        return None
     if any(model.startswith(p) for p in _OPENAI_PREFIXES):
         return "openai"
     if any(model.startswith(p) for p in _ANTHROPIC_PREFIXES):

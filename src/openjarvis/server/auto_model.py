@@ -292,6 +292,24 @@ def _match_installed(wanted: str, installed: List[str]) -> Optional[str]:
     return None
 
 
+def is_cloud_id(model: str) -> bool:
+    """Fork de Javi: modelos de OpenCode Zen/Go (``opencode/…``, ``opencode-go/…``)."""
+    return model.startswith(("opencode/", "opencode-go/"))
+
+
+def local_fallback(installed: List[str], fallback: str = "") -> str:
+    """Modelo local al que volver si el de la nube falla en modo auto."""
+    local = [m for m in installed if not is_cloud_id(m)]
+    for candidate_role in ("general", "fast"):
+        wanted = _CONFIG.roles.get(candidate_role, "")
+        if wanted and not is_cloud_id(wanted):
+            found = _match_installed(wanted, local)
+            if found:
+                return found
+    model, _ = pick_model("", local, fallback=fallback)
+    return "" if is_cloud_id(model) else model
+
+
 def pick_model(
     query: str,
     installed: List[str],
@@ -305,7 +323,13 @@ def pick_model(
         found = _match_installed(_CONFIG.roles.get(candidate_role, ""), installed)
         if found:
             return found, candidate_role
-    usable = [m for m in installed if m != AUTO_MODEL_ID and "embed" not in m.lower()]
+    # La reserva nunca salta a la nube: los modelos de OpenCode solo se usan
+    # si un rol de model_roles.toml los nombra explícitamente.
+    usable = [
+        m
+        for m in installed
+        if m != AUTO_MODEL_ID and "embed" not in m.lower() and not is_cloud_id(m)
+    ]
     if fallback and fallback != AUTO_MODEL_ID and (not usable or fallback in usable):
         return fallback, "default"
     # Nunca elegir un modelo que no está descargado: si ni el del rol ni el
@@ -319,6 +343,8 @@ def pick_model(
 
 __all__ = [
     "AUTO_MODEL_ID",
+    "is_cloud_id",
+    "local_fallback",
     "ROLES",
     "classify",
     "hidden_tools_for",

@@ -8,6 +8,7 @@ import logging
 # Import engine modules to trigger @EngineRegistry.register() decorators
 import openjarvis.engine.nim  # noqa: F401
 import openjarvis.engine.ollama  # noqa: F401
+import openjarvis.engine.opencode  # noqa: F401  (fork de Javi)
 import openjarvis.engine.openai_compat_engines  # noqa: F401
 from openjarvis.engine._base import (
     EngineConnectionError,

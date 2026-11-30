@@ -9,7 +9,21 @@ import {
   isTauri,
   getCloudKeyStatus,
   saveCloudKey,
+  CLOUD_OWNERS,
 } from '../lib/api';
+
+/** Fork de Javi: grupo de cada modelo en la pestaña de instalados. */
+const OWNER_GROUPS: Record<string, { label: string; prefix: string }> = {
+  opencode: { label: 'OpenCode Zen', prefix: 'opencode/' },
+  opencode_go: { label: 'OpenCode Go', prefix: 'opencode-go/' },
+};
+function modelGroup(owner?: string): string {
+  return (owner && OWNER_GROUPS[owner]?.label) || 'Local';
+}
+function displayModelId(id: string, owner?: string): string {
+  const p = owner ? OWNER_GROUPS[owner]?.prefix : undefined;
+  return p && id.startsWith(p) ? id.slice(p.length) : id;
+}
 
 /** Popular models that users can download from the catalogue. */
 const CATALOGUE_MODELS = [
@@ -35,6 +49,26 @@ interface CloudProvider {
 }
 
 const CLOUD_PROVIDERS: CloudProvider[] = [
+  // Fork de Javi: OpenCode. Si no se pega clave, se usa la sesión de OpenCode
+  // del PC; la lista completa aparece en "Installed" al guardar la clave.
+  {
+    name: 'OpenCode Go',
+    envKey: 'OPENCODE_GO_API_KEY',
+    models: [
+      { id: 'opencode-go/kimi-k3', desc: 'Kimi K3 — suscripción Go' },
+      { id: 'opencode-go/glm-5.3', desc: 'GLM-5.3 — suscripción Go' },
+      { id: 'opencode-go/deepseek-v4-pro', desc: 'DeepSeek V4 Pro — suscripción Go' },
+    ],
+  },
+  {
+    name: 'OpenCode Zen',
+    envKey: 'OPENCODE_API_KEY',
+    models: [
+      { id: 'opencode/claude-sonnet-5-5', desc: 'Claude Sonnet 5.5 — pago por uso' },
+      { id: 'opencode/gpt-6-luna', desc: 'GPT-6 Luna — pago por uso' },
+      { id: 'opencode/qwen3.8-max', desc: 'Qwen3.8 Max — pago por uso' },
+    ],
+  },
   {
     name: 'OpenAI',
     envKey: 'OPENAI_API_KEY',
@@ -125,7 +159,12 @@ export function CommandPalette() {
   const filtered = tab === 'installed'
     ? (query
         ? models.filter((m) => m.id.toLowerCase().includes(query.toLowerCase()))
-        : models)
+        : models
+      ).slice().sort((a, b) => {
+        // Locales primero, luego Zen y Go; dentro de cada grupo, orden de llegada.
+        const order = (o?: string) => (o === 'opencode' ? 1 : o === 'opencode_go' ? 2 : 0);
+        return order(a.owned_by) - order(b.owned_by);
+      })
     : tab === 'catalogue'
     ? CATALOGUE_MODELS.filter((m) =>
         !installedIds.has(m.id) &&
@@ -363,13 +402,26 @@ export function CommandPalette() {
                   : 'No matching models'}
               </div>
             ) : (
-              (filtered as typeof models).map((model, idx) => {
+              (filtered as typeof models).map((model, idx, list) => {
                 const isActive = model.id === selectedModel;
                 const isSelected = idx === selectedIdx;
                 const isDeleting = deleting === model.id;
+                const isCloud = CLOUD_OWNERS.has(model.owned_by);
+                const group = modelGroup(model.owned_by);
+                const showHeader =
+                  (idx === 0 && list.some((m) => modelGroup(m.owned_by) !== group)) ||
+                  (idx > 0 && modelGroup(list[idx - 1].owned_by) !== group);
                 return (
+                  <div key={model.id}>
+                  {showHeader && (
+                    <div
+                      className="px-4 pt-2 pb-1 text-[10px] uppercase tracking-wider"
+                      style={{ color: 'var(--color-text-tertiary)' }}
+                    >
+                      {group}
+                    </div>
+                  )}
                   <div
-                    key={model.id}
                     className="flex items-center gap-3 w-full px-4 py-2.5 transition-colors"
                     style={{ background: isSelected ? 'var(--color-bg-secondary)' : 'transparent' }}
                     onMouseEnter={() => setSelectedIdx(idx)}
@@ -379,14 +431,14 @@ export function CommandPalette() {
                       className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
                       style={{ background: 'none', border: 'none', padding: 0 }}
                     >
-                      {model.owned_by === 'litellm' ? (
+                      {isCloud ? (
                         <Cloud size={16} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
                       ) : (
                         <Cpu size={16} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="text-sm truncate" style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text)', fontWeight: isActive ? 500 : 400 }}>
-                          {model.id}
+                          {displayModelId(model.id, model.owned_by)}
                         </div>
                       </div>
                       {isActive && (
@@ -395,7 +447,7 @@ export function CommandPalette() {
                         </span>
                       )}
                     </button>
-                    {model.owned_by !== 'litellm' && (
+                    {!isCloud && (
                       <button
                         onClick={() => handleDelete(model.id)}
                         disabled={isDeleting}
@@ -408,6 +460,7 @@ export function CommandPalette() {
                         {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                       </button>
                     )}
+                  </div>
                   </div>
                 );
               })
