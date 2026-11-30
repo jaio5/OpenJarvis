@@ -499,6 +499,10 @@ def create_app(
     from openjarvis.server.opencode_routes import router as opencode_router
 
     app.include_router(opencode_router)
+    # Fork de Javi: adjuntos del chat.
+    from openjarvis.server.attachments_router import router as attachments_router
+
+    app.include_router(attachments_router)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup

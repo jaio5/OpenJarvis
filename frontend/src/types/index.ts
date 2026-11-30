@@ -115,11 +115,25 @@ export interface LiveEnergyMetrics {
   duration_s: number;
 }
 
+/** Fork de Javi: adjunto de un mensaje (lo que se guarda en el historial). */
+export interface AttachmentMeta {
+  name: string;
+  kind: 'image' | 'file';
+  size: number;
+  /** Miniatura (data URL) de una imagen. */
+  thumb?: string;
+  chars?: number;
+  truncated?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
+  /** Fork de Javi: adjuntos y texto de los documentos adjuntos. */
+  attachments?: AttachmentMeta[];
+  contextText?: string;
   toolCalls?: ToolCallInfo[];
   researchTraces?: ResearchSearchTrace[];
   researchSources?: ResearchSource[];

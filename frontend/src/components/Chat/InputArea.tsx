@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Brain, X, FileText, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
@@ -12,6 +12,17 @@ import {
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
+import {
+  buildApiContent,
+  documentContext,
+  extractFile,
+  formatBytes,
+  isImageFile,
+  MAX_FILE_BYTES,
+  readImage,
+  toMeta,
+  type PendingAttachment,
+} from '../../lib/attachments';
 import { useSpeech } from '../../hooks/useSpeech';
 import type {
   ChatMessage,
@@ -80,8 +91,19 @@ function useResearchCorpusSync(enabled: boolean): {
   return state;
 }
 
+const THINK_KEY = 'artemisa-think';
+
 export function InputArea() {
   const [input, setInput] = useState('');
+  // Fork de Javi: adjuntos y "Pensar".
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [think, setThinkState] = useState(() => localStorage.getItem(THINK_KEY) === '1');
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const setThink = (v: boolean) => {
+    setThinkState(v);
+    localStorage.setItem(THINK_KEY, v ? '1' : '0');
+  };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -172,15 +194,66 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
+  const addFiles = useCallback((files: File[]) => {
+    for (const file of files) {
+      const id = generateId();
+      const image = isImageFile(file);
+      const base: PendingAttachment = {
+        id,
+        name: file.name || (image ? 'imagen.png' : 'archivo'),
+        kind: image ? 'image' : 'file',
+        size: file.size,
+        status: 'loading',
+      };
+      if (file.size > MAX_FILE_BYTES) {
+        toast.error(`${base.name}: supera 20 MB`);
+        continue;
+      }
+      setAttachments((prev) => [...prev, base]);
+      const work = image ? readImage(file) : extractFile(file);
+      work
+        .then((extra) =>
+          setAttachments((prev) =>
+            prev.map((a) => (a.id === id ? { ...a, ...extra, status: 'ready' } : a)),
+          ),
+        )
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          toast.error(`No se pudo adjuntar ${base.name}: ${msg}`);
+          setAttachments((prev) => prev.filter((a) => a.id !== id));
+        });
+    }
+  }, []);
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      const files = Array.from(e.clipboardData.files);
+      if (files.length > 0) {
+        e.preventDefault();
+        addFiles(files);
+      }
+    },
+    [addFiles],
+  );
+
   const sendMessage = useCallback(async () => {
-    const content = input.trim();
-    if (!content || streamState.isStreaming) return;
+    const typed = input.trim();
+    const ready = attachments.filter((a) => a.status === 'ready');
+    if ((!typed && ready.length === 0) || streamState.isStreaming) return;
+    if (attachments.some((a) => a.status === 'loading')) {
+      toast('Espera a que terminen de cargar los adjuntos');
+      return;
+    }
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
       return;
     }
+    const content = typed || (ready.some((a) => a.kind === 'image') ? 'Describe esta imagen.' : 'Resume este documento.');
+    const contextText = documentContext(ready) || undefined;
+    const images = ready.filter((a) => a.kind === 'image' && a.dataUrl).map((a) => a.dataUrl!);
 
     setInput('');
+    setAttachments([]);
 
     let convId = activeId;
     if (!convId) {
@@ -192,6 +265,8 @@ export function InputArea() {
       role: 'user',
       content,
       timestamp: Date.now(),
+      ...(ready.length > 0 ? { attachments: ready.map(toMeta) } : {}),
+      ...(contextText ? { contextText } : {}),
     };
     addMessage(convId, userMsg);
 
@@ -199,7 +274,11 @@ export function InputArea() {
     const currentMessages = useAppStore.getState().messages;
     const apiMessages = currentMessages.map((m) => ({
       role: m.role,
-      content: m.content,
+      content: buildApiContent(
+        m.content,
+        m.contextText,
+        m.id === userMsg.id ? images : [],
+      ),
     }));
 
     const assistantMsg: ChatMessage = {
@@ -378,7 +457,14 @@ export function InputArea() {
         }
       } else {
       for await (const sseEvent of streamChat(
-        { model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens },
+        {
+          model: selectedModel,
+          messages: apiMessages,
+          stream: true,
+          temperature,
+          max_tokens: maxTokens,
+          ...(think ? { think: true } : {}),
+        },
         controller.signal,
       )) {
         const eventName = sseEvent.event;
@@ -544,7 +630,13 @@ export function InputArea() {
     deepResearch,
     temperature,
     maxTokens,
+    attachments,
+    think,
   ]);
+
+  const canSend =
+    (!!input.trim() || attachments.some((a) => a.status === 'ready')) &&
+    !attachments.some((a) => a.status === 'loading');
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -573,6 +665,26 @@ export function InputArea() {
             <Search size={12} />
             Deep Research
           </button>
+          <button
+            type="button"
+            onClick={() => setThink(!think)}
+            disabled={streamState.isStreaming}
+            aria-pressed={think}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
+            style={{
+              background: think ? 'var(--color-accent-subtle)' : 'transparent',
+              border: `1px solid ${think ? 'var(--color-accent)' : 'var(--color-border)'}`,
+              color: think ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+            }}
+            title={
+              think
+                ? 'Pensar: el modelo razona antes de responder (más lento). Pulsa para desactivar.'
+                : 'Pensar: activa el razonamiento del modelo (más lento, mejor para problemas difíciles)'
+            }
+          >
+            <Brain size={12} />
+            Pensar
+          </button>
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
           <div
@@ -588,18 +700,92 @@ export function InputArea() {
         )}
       </div>
       <div
-        className="flex items-center gap-2 rounded-2xl px-4 py-3 transition-shadow"
+        className="flex flex-col gap-2 rounded-2xl px-4 py-3 transition-shadow"
         style={{
           background: 'var(--color-input-bg)',
-          border: '1px solid var(--color-input-border)',
+          border: `1px ${dragOver ? 'dashed var(--color-accent)' : 'solid var(--color-input-border)'}`,
           boxShadow: 'var(--shadow-sm)',
         }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDragOver(true);
+          }
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          addFiles(Array.from(e.dataTransfer.files));
+        }}
       >
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {attachments.map((a) => (
+              <div
+                key={a.id}
+                className="relative flex items-center gap-2 rounded-lg pr-7 text-xs max-w-[220px]"
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                  border: '1px solid var(--color-border)',
+                  padding: a.thumb ? '2px 28px 2px 2px' : '6px 28px 6px 8px',
+                }}
+                title={a.name}
+              >
+                {a.status === 'loading' ? (
+                  <Loader2 size={14} className="animate-spin shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+                ) : a.thumb ? (
+                  <img src={a.thumb} alt="" className="h-10 w-10 rounded-md object-cover shrink-0" />
+                ) : (
+                  <FileText size={14} className="shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+                )}
+                <div className="min-w-0">
+                  <div className="truncate" style={{ color: 'var(--color-text)' }}>{a.name}</div>
+                  <div style={{ color: 'var(--color-text-tertiary)' }}>
+                    {formatBytes(a.size)}
+                    {a.truncated ? ' · recortado' : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded cursor-pointer"
+                  style={{ color: 'var(--color-text-tertiary)' }}
+                  title="Quitar adjunto"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            addFiles(Array.from(e.target.files ?? []));
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={streamState.isStreaming || deepResearch}
+          className="p-1.5 rounded-lg shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
+          style={{ color: 'var(--color-text-tertiary)' }}
+          title="Adjuntar imágenes o archivos (también puedes pegarlos o arrastrarlos)"
+        >
+          <Paperclip size={16} />
+        </button>
         <textarea
           ref={textareaRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           placeholder={selectedModel ? 'Habla con Artemisa...' : 'Elige un modelo primero (Ctrl+K)...'}
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
@@ -625,18 +811,19 @@ export function InputArea() {
             />
             <button
               onClick={sendMessage}
-              disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
+              disabled={streamState.isStreaming || !canSend || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
-                background: input.trim() ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
-                color: input.trim() ? 'white' : 'var(--color-text-tertiary)',
+                background: canSend ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                color: canSend ? 'white' : 'var(--color-text-tertiary)',
               }}
             >
               <Send size={16} />
             </button>
           </div>
         )}
+        </div>
       </div>
       <div className="flex items-center justify-center mt-2 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
         <span>

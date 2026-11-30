@@ -1,11 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Brain, ChevronRight, FileText } from 'lucide-react';
 import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
@@ -13,7 +13,7 @@ import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
-import { stripThinkTags } from '../../lib/message-text';
+import { splitThink } from '../../lib/message-text';
 
 interface Props {
   message: ChatMessage;
@@ -109,10 +109,73 @@ function CopyMessageButton({ content }: { content: string }) {
   );
 }
 
+/** Fork de Javi: razonamiento del modelo, plegado salvo mientras piensa. */
+function ReasoningBlock({ text, thinking }: { text: string; thinking: boolean }) {
+  const [open, setOpen] = useState(thinking);
+  useEffect(() => {
+    if (thinking) setOpen(true);
+  }, [thinking]);
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return (
+    <div className="mb-3 rounded-lg text-xs" style={{ border: '1px solid var(--color-border)' }}>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-1.5 w-full px-3 py-1.5 cursor-pointer text-left"
+        style={{ color: 'var(--color-text-tertiary)' }}
+        aria-expanded={open}
+      >
+        <ChevronRight size={12} style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }} />
+        <Brain size={12} className={thinking ? 'animate-pulse' : ''} />
+        {thinking ? 'Pensando…' : `Razonamiento (${words} palabras)`}
+      </button>
+      {open && (
+        <div
+          className="px-3 pb-2 leading-relaxed max-h-80 overflow-y-auto"
+          style={{ color: 'var(--color-text-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+        >
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserAttachments({ message }: { message: ChatMessage }) {
+  if (!message.attachments?.length) return null;
+  return (
+    <div className="flex flex-wrap justify-end gap-2 mb-1.5">
+      {message.attachments.map((a, i) =>
+        a.thumb ? (
+          <img
+            key={i}
+            src={a.thumb}
+            alt={a.name}
+            title={a.name}
+            className="h-20 max-w-[160px] rounded-lg object-cover"
+            style={{ border: '1px solid var(--color-border)' }}
+          />
+        ) : (
+          <div
+            key={i}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs max-w-[220px]"
+            style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+            title={a.truncated ? `${a.name} (recortado)` : a.name}
+          >
+            <FileText size={12} className="shrink-0" />
+            <span className="truncate">{a.name}</span>
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function MessageBubble({ message, isLive = false }: Props) {
   const isUser = message.role === 'user';
 
-  const cleanContent = useMemo(() => stripThinkTags(message.content), [message.content]);
+  const split = useMemo(() => splitThink(message.content), [message.content]);
+  const cleanContent = split.answer;
 
   // Build a ref→source lookup once per render. Memoized so the rehype plugin
   // identity stays stable until the source list actually changes.
@@ -132,7 +195,8 @@ export function MessageBubble({ message, isLive = false }: Props) {
 
   if (isUser) {
     return (
-      <div className="flex justify-end mb-4">
+      <div className="flex flex-col items-end mb-4">
+        <UserAttachments message={message} />
         <div
           dir="auto"
           className="max-w-[85%] px-4 py-2.5 text-sm leading-relaxed"
@@ -172,6 +236,11 @@ export function MessageBubble({ message, isLive = false }: Props) {
 
       {/* Audio player (e.g. morning digest) */}
       {message.audio?.url && <AudioPlayer src={message.audio.url} />}
+
+      {/* Fork de Javi: razonamiento */}
+      {split.reasoning && (
+        <ReasoningBlock text={split.reasoning} thinking={isLive && split.thinking} />
+      )}
 
       {/* Assistant message */}
       {cleanContent && (

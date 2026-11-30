@@ -14,8 +14,11 @@ from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
     InferenceEngine,
+    ThinkTagger,
     estimate_prompt_tokens,
     messages_to_dicts,
+    to_openai_vision,
+    with_reasoning,
 )
 from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
@@ -90,7 +93,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": self._resolve_model_id(model),
-            "messages": messages_to_dicts(messages),
+            "messages": to_openai_vision(messages_to_dicts(messages)),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
@@ -148,7 +151,12 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         prompt_tokens = max(reported_prompt, estimated_prompt)
         completion_tokens = usage.get("completion_tokens", 0)
         result: Dict[str, Any] = {
-            "content": choice["message"].get("content") or "",
+            # Fork de Javi: razonamiento (DeepSeek, Kimi…) como <think>.
+            "content": with_reasoning(
+                choice["message"].get("content") or "",
+                choice["message"].get("reasoning_content")
+                or choice["message"].get("reasoning"),
+            ),
             "usage": {
                 "prompt_tokens": prompt_tokens,
                 "prompt_tokens_evaluated": reported_prompt or prompt_tokens,
@@ -182,7 +190,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
     ) -> AsyncIterator[str]:
         payload: Dict[str, Any] = {
             "model": self._resolve_model_id(model),
-            "messages": messages_to_dicts(messages),
+            "messages": to_openai_vision(messages_to_dicts(messages)),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
@@ -210,6 +218,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     # a streaming response is otherwise unread.
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
+                tagger = ThinkTagger()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -224,9 +233,15 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     # chunk, as sent by OpenAI-style gateways).
                     choice = (chunk.get("choices") or [{}])[0]
                     delta = choice.get("delta") or {}
-                    content = delta.get("content")
+                    content = tagger.feed(
+                        delta.get("reasoning_content") or delta.get("reasoning"),
+                        delta.get("content"),
+                    )
                     if content:
                         yield content
+                tail = tagger.close()
+                if tail:
+                    yield tail
         except STREAM_TRANSPORT_ERRORS as exc:
             # A wedged upstream read trips ``timeout`` (ReadTimeout) and is mapped
             # here, so the request fails cleanly at the configured bound instead
@@ -246,7 +261,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         **kwargs: Any,
     ) -> AsyncIterator["StreamChunk"]:
         """Yield StreamChunks with content, tool_calls, and finish_reason."""
-        msg_dicts = messages_to_dicts(messages)
+        msg_dicts = to_openai_vision(messages_to_dicts(messages))
         payload: Dict[str, Any] = {
             "model": self._resolve_model_id(model),
             "messages": msg_dicts,
@@ -270,6 +285,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 if not resp.is_success:
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
+                tagger = ThinkTagger()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -285,8 +301,14 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     choice = (chunk.get("choices") or [{}])[0]
                     delta = choice.get("delta") or {}
                     finish = choice.get("finish_reason")
-                    content = delta.get("content")
                     tool_calls = delta.get("tool_calls")
+                    content = tagger.feed(
+                        delta.get("reasoning_content") or delta.get("reasoning"),
+                        delta.get("content"),
+                    )
+                    if finish or tool_calls:
+                        content += tagger.close()
+                    content = content or None
                     usage = chunk.get("usage")
 
                     if content or tool_calls or finish or usage:

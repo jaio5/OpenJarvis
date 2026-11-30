@@ -16,8 +16,12 @@ from openjarvis.core.types import Message
 from openjarvis.engine._base import (
     EngineConnectionError,
     InferenceEngine,
+    ThinkTagger,
     estimate_prompt_tokens,
     messages_to_dicts,
+    resolve_think,
+    think_max_tokens,
+    with_reasoning,
 )
 from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
@@ -211,10 +215,14 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # Disable extended thinking by default (Qwen3.5 etc.).
         # When enabled, thinking tokens consume the entire budget and
         # the visible content comes back empty.
-        if "think" not in kwargs:
-            payload["think"] = False
-        elif kwargs["think"] is not None:
-            payload["think"] = kwargs["think"]
+        # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
+        _think = resolve_think(kwargs)
+        if _think is not None:
+            payload["think"] = _think
+        if _think:
+            payload["options"]["num_predict"] = think_max_tokens(
+                payload["options"].get("num_predict") or max_tokens, _think
+            )
         # Pass tools if provided
         tools = kwargs.get("tools")
         if tools:
@@ -258,7 +266,10 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             reported_prompt if reported_prompt > 0 else prompt_tokens
         )
         completion_tokens = data.get("eval_count", 0)
-        content = data.get("message", {}).get("content", "")
+        content = with_reasoning(
+            data.get("message", {}).get("content", "") or "",
+            data.get("message", {}).get("thinking"),
+        )
         result: Dict[str, Any] = {
             "content": content,
             "usage": {
@@ -341,10 +352,14 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # caller opted in. Qwen3/etc. with thinking on can stall the visible
         # stream for 60+ seconds before any tokens reach the client, which
         # frontends interpret as a "Load failed" timeout.
-        if "think" not in kwargs:
-            payload["think"] = False
-        elif kwargs["think"] is not None:
-            payload["think"] = kwargs["think"]
+        # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
+        _think = resolve_think(kwargs)
+        if _think is not None:
+            payload["think"] = _think
+        if _think:
+            payload["options"]["num_predict"] = think_max_tokens(
+                payload["options"].get("num_predict") or max_tokens, _think
+            )
         try:
             # ASYNC streaming: ``httpx.AsyncClient`` + ``aiter_lines`` never
             # blocks the event loop between tokens (the previous SYNC
@@ -365,6 +380,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     # a streaming response is otherwise unread.
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
+                tagger = ThinkTagger()
                 async for line in resp.aiter_lines():
                     if not line.strip():
                         continue
@@ -372,10 +388,14 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         chunk = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    content = chunk.get("message", {}).get("content", "")
+                    msg = chunk.get("message", {}) or {}
+                    content = tagger.feed(msg.get("thinking"), msg.get("content"))
                     if content:
                         yield content
                     if chunk.get("done", False):
+                        tail = tagger.close()
+                        if tail:
+                            yield tail
                         reported_prompt = chunk.get("prompt_eval_count", 0)
                         est_prompt = estimate_prompt_tokens(messages)
                         full_prompt = max(reported_prompt, est_prompt)
@@ -436,10 +456,14 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 kwargs=kwargs,
             ),
         }
-        if "think" not in kwargs:
-            payload["think"] = False
-        elif kwargs["think"] is not None:
-            payload["think"] = kwargs["think"]
+        # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
+        _think = resolve_think(kwargs)
+        if _think is not None:
+            payload["think"] = _think
+        if _think:
+            payload["options"]["num_predict"] = think_max_tokens(
+                payload["options"].get("num_predict") or max_tokens, _think
+            )
 
         tools = kwargs.get("tools")
         if tools:
@@ -486,6 +510,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     self._raise_stream_http_error(resp.status_code, resp.text)
 
                 finish_reason: str | None = None
+                tagger = ThinkTagger()
                 async for line in resp.aiter_lines():
                     if not line.strip():
                         continue
@@ -495,8 +520,12 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         continue
 
                     message = chunk.get("message", {}) or {}
-                    content = message.get("content", "")
+                    content = tagger.feed(
+                        message.get("thinking"), message.get("content")
+                    )
                     raw_tool_calls = message.get("tool_calls") or []
+                    if chunk.get("done", False) or raw_tool_calls:
+                        content += tagger.close()
 
                     if content:
                         yield StreamChunk(content=content)

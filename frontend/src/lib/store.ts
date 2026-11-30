@@ -88,7 +88,33 @@ function loadConversations(): ConversationStore {
 }
 
 function saveConversations(store: ConversationStore): void {
-  localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(store));
+  try {
+    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(store));
+    return;
+  } catch (e) {
+    if (!(e instanceof DOMException)) throw e;
+  }
+  // Fork de Javi: los documentos adjuntos pueden llenar localStorage. Si no
+  // cabe, se quita su texto de los chats más antiguos (el adjunto sigue
+  // listado) hasta que quepa; el chat activo es el último en perderlo.
+  const copy: ConversationStore = { ...store, conversations: { ...store.conversations } };
+  const byAge = Object.values(copy.conversations).sort((a, b) =>
+    a.id === store.activeId ? 1 : b.id === store.activeId ? -1 : a.updatedAt - b.updatedAt,
+  );
+  for (const conv of byAge) {
+    if (!conv.messages.some((m) => m.contextText)) continue;
+    copy.conversations[conv.id] = {
+      ...conv,
+      messages: conv.messages.map(({ contextText: _drop, ...m }) => m),
+    };
+    try {
+      localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(copy));
+      return;
+    } catch {
+      // sigue con el siguiente
+    }
+  }
+  console.warn('No hay espacio para guardar las conversaciones');
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';

@@ -54,6 +54,7 @@ def _to_messages(chat_messages) -> list[Message]:
                 ]
                 or None,
                 tool_call_id=m.tool_call_id,
+                images=getattr(m, "images", None) or None,
             )
         )
     return messages
@@ -192,7 +193,12 @@ async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool
         )
         installed = []
     fallback = getattr(request.app.state, "model", "") or ""
-    chosen, role = auto_model.pick_model(query, list(installed), fallback=fallback)
+    chosen, role = auto_model.pick_model(
+        query,
+        list(installed),
+        fallback=fallback,
+        has_images=_last_user_has_images(request_body),
+    )
     logging.getLogger("openjarvis.server").info(
         "auto: rol=%s -> modelo=%s", role, chosen
     )
@@ -206,6 +212,14 @@ async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool
     return (chosen or fallback), plain_chat
 
 
+def _last_user_has_images(request_body) -> bool:
+    """Fork de Javi: el último mensaje del usuario trae imágenes."""
+    for m in reversed(request_body.messages or []):
+        if m.role == "user":
+            return bool(getattr(m, "images", None))
+    return False
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
@@ -214,9 +228,17 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     model = request_body.model
     plain_chat = False
     _mark_action_request(request_body)
+    if request_body.think:
+        from openjarvis.engine._base import THINK_MODE
+
+        THINK_MODE.set(True)
     if model == auto_model.AUTO_MODEL_ID:
         model, plain_chat = await _resolve_auto_model(request, request_body)
         request_body.model = model
+    # Fork de Javi: el agente solo recibe el texto del último mensaje, así
+    # que una imagen va por el chat directo (con el modelo de visión en auto).
+    if _last_user_has_images(request_body):
+        plain_chat = True
     use_server_agent = (
         agent is not None
         and not request_body.tools
@@ -289,6 +311,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                             ]
                             or None,
                             tool_call_id=getattr(msg, "tool_call_id", None),
+                            images=getattr(msg, "images", None) or None,
                         )
                     )
                 request_body.messages = new_msgs
@@ -448,6 +471,10 @@ def _record_completed_exchange(
     """Publish or submit a completed exchange without blocking a reply."""
     if not user_text:
         return
+    # Fork de Javi: el razonamiento (<think>) no se guarda en memoria.
+    from openjarvis.engine._base import strip_think
+
+    assistant_text = strip_think(assistant_text)
     try:
         if bus is not None:
             from openjarvis.memory import publish_completed_exchange

@@ -1,13 +1,16 @@
 import type { ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
 import { timeZoneHeaders } from './timezone';
+import type { ApiContent } from './attachments';
 
 export interface ChatRequest {
   model: string;
-  messages: Array<{ role: string; content: string }>;
+  messages: Array<{ role: string; content: ApiContent }>;
   stream: true;
   temperature?: number;
   max_tokens?: number;
+  /** Fork de Javi: activar el razonamiento del modelo. */
+  think?: boolean;
 }
 
 export async function* streamChat(

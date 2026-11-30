@@ -129,6 +129,15 @@ def _to_openai_msgs(messages: Sequence[Message]) -> list[dict[str, Any]]:
     return out
 
 
+def _to_ollama_msgs(messages: Sequence[Message]) -> list[dict[str, Any]]:
+    """Fork de Javi: como _to_openai_msgs, pero conserva las imágenes."""
+    out = _to_openai_msgs(messages)
+    for d, m in zip(out, messages):
+        if getattr(m, "images", None):
+            d["images"] = list(m.images)
+    return out
+
+
 def _to_anthropic_msgs(
     messages: Sequence[Message],
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -326,18 +335,22 @@ async def stream_local(
     max_tokens: int = 1024,
 ) -> AsyncIterator[str]:
     """Stream tokens directly from Ollama, bypassing the engine system."""
+    from openjarvis.engine._base import THINK_MODE, ThinkTagger, think_max_tokens
+
+    # Fork de Javi: el razonamiento solo se activa con "Pensar" (THINK_MODE)
+    # y llega envuelto en <think>…</think> para que la interfaz lo pliegue.
+    think = THINK_MODE.get()
     payload = {
         "model": model,
-        "messages": _to_openai_msgs(messages),
+        "messages": _to_ollama_msgs(messages),
         "stream": True,
-        # Disable extended thinking (Qwen3.5 etc.) — when enabled all tokens
-        # go into the 'thinking' field and 'content' stays empty.
-        "think": False,
+        "think": think,
         "options": {
             "temperature": temperature,
-            "num_predict": max_tokens,
+            "num_predict": think_max_tokens(max_tokens, think),
         },
     }
+    tagger = ThinkTagger()
     host = _ollama_host()
     async with httpx.AsyncClient(timeout=300) as client:
         async with client.stream("POST", f"{host}/api/chat", json=payload) as resp:
@@ -347,7 +360,10 @@ async def stream_local(
                     continue
                 try:
                     data = json.loads(line)
-                    token = data.get("message", {}).get("content", "")
+                    msg = data.get("message", {}) or {}
+                    token = tagger.feed(msg.get("thinking"), msg.get("content"))
+                    if data.get("done"):
+                        token += tagger.close()
                     if token:
                         yield token
                     if data.get("done"):

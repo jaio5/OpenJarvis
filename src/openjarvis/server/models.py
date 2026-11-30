@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -19,6 +19,34 @@ class ChatMessage(BaseModel):
     name: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_call_id: Optional[str] = None
+    # Fork de Javi: imágenes en base64 (sin prefijo data:). Se rellenan al
+    # recibir contenido multimodal de OpenAI ([{type: text}, {type:
+    # image_url}]); así el resto del servidor sigue viendo ``content`` como
+    # texto.
+    images: Optional[List[str]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _split_multimodal(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not isinstance(data.get("content"), list):
+            return data
+        texts: List[str] = []
+        images: List[str] = list(data.get("images") or [])
+        for part in data["content"]:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind == "text":
+                texts.append(str(part.get("text", "")))
+            elif kind == "image_url":
+                url = part.get("image_url")
+                url = url.get("url", "") if isinstance(url, dict) else str(url or "")
+                if url.startswith("data:") and "," in url:
+                    images.append(url.split(",", 1)[1])
+                elif url and not url.startswith(("http://", "https://")):
+                    images.append(url)
+        content = "\n\n".join(t for t in texts if t)
+        return {**data, "content": content, "images": images or None}
 
 
 class ChatCompletionRequest(BaseModel):
@@ -28,6 +56,8 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = 1024
     stream: bool = False
     tools: Optional[List[Dict[str, Any]]] = None
+    # Fork de Javi: activar el razonamiento del modelo ("Pensar").
+    think: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------

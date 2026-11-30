@@ -8,6 +8,37 @@ export function stripThinkTags(text: string): string {
 }
 
 /**
+ * Fork de Javi: separa el razonamiento (`<think>…</think>`) de la respuesta para
+ * mostrarlo plegado. `thinking` es true mientras el bloque sigue abierto.
+ */
+export function splitThink(text: string): { reasoning: string; answer: string; thinking: boolean } {
+  const parts: string[] = [];
+  let rest = text;
+  // Plantillas que solo emiten el cierre: todo lo anterior es razonamiento.
+  const lone = /^(?![\s\S]*<think>)([\s\S]*?)<\/think>\s*/i.exec(rest);
+  if (lone) {
+    parts.push(lone[1]);
+    rest = rest.slice(lone[0].length);
+  }
+  rest = rest.replace(/<think>([\s\S]*?)<\/think>\s*/gi, (_m, inner: string) => {
+    parts.push(inner);
+    return '';
+  });
+  let thinking = false;
+  const open = rest.search(/<think>/i);
+  if (open !== -1) {
+    parts.push(rest.slice(open + '<think>'.length));
+    rest = rest.slice(0, open);
+    thinking = true;
+  }
+  return {
+    reasoning: parts.map((p) => p.trim()).filter(Boolean).join('\n\n'),
+    answer: rest.trim(),
+    thinking,
+  };
+}
+
+/**
  * Turn a (usually markdown) answer into text that sounds right when read aloud: no emphasis
  * markers, heading hashes, list bullets, link syntax, bare URLs or emoji, code blocks replaced
  * by a short note, and a pause after lines that lack final punctuation.
