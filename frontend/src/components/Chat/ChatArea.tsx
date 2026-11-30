@@ -6,6 +6,8 @@ import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
+import { stripArtifacts } from '../../lib/artifacts';
+import { getArtifactIndex } from '../../lib/artifact-index';
 import artemisaLogo from '../../assets/artemisa.png';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
@@ -80,7 +82,8 @@ export function ChatArea() {
       if (currentLast?.id !== completedMessageId || currentTts.available !== true) return;
       if (currentTts.autoSpokenId === completedMessageId) return;
 
-      const text = stripThinkTags(currentLast.content);
+      // Fork de Javi: los artefactos no se leen en voz alta.
+      const text = stripArtifacts(stripThinkTags(currentLast.content));
       if (!text) return;
       currentTts.markAutoSpoken(completedMessageId);
       void currentTts.speak(completedMessageId, text);
@@ -130,6 +133,8 @@ export function ChatArea() {
   };
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
+  // Fork de Javi: versiones de los artefactos (compartido con el panel).
+  const artifactIndex = getArtifactIndex(messages);
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
@@ -238,6 +243,7 @@ export function ChatArea() {
                   key={msg.id}
                   message={msg}
                   isLive={isLastAssistant && isCurrentChatStreaming}
+                  artifactIndex={artifactIndex}
                 />
               );
             })}

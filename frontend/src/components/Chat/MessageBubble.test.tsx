@@ -41,6 +41,23 @@ describe('message text direction', () => {
     expect(html.replace(/<[^>]*>/g, '')).toContain('const value = 1;');
   });
 
+  it('replaces artifacts with clickable cards (fork de Javi)', () => {
+    const html = render({
+      role: 'assistant',
+      content: 'Aquí está.\n\n<artifact id="web" title="Mi página" type="html"><h1>Hola</h1></artifact>\n\nFin.',
+    });
+    expect(html).toContain('Mi página');
+    expect(html).toContain('Página HTML');
+    expect(html).toContain('<p dir="auto">Aquí está.</p>');
+    expect(html).toContain('<p dir="auto">Fin.</p>');
+    expect(html).not.toContain('&lt;h1&gt;');
+  });
+
+  it('shows «Generando…» while an artifact streams in', () => {
+    const html = render({ role: 'assistant', content: '<artifact id="d" type="mermaid" title="Flujo">\ngraph TD' });
+    expect(html).toContain('Generando…');
+  });
+
   it('lets mixed-language table cells choose their direction independently', () => {
     const html = render({
       role: 'assistant',
