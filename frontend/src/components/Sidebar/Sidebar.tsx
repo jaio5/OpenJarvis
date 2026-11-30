@@ -21,6 +21,7 @@ import {
   Database,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
+import { ProjectList } from './ProjectList';
 import { useAppStore } from '../../lib/store';
 
 export function Sidebar() {
@@ -44,9 +45,13 @@ export function Sidebar() {
   const nextTheme = settings.theme === 'light' ? 'dark' : settings.theme === 'dark' ? 'system' : 'light';
 
   const messages = useAppStore((s) => s.messages);
+  // Fork de Javi: un chat vacío de un proyecto no sirve como chat general.
+  const activeInProject = useAppStore(
+    (s) => !!s.conversations.find((c) => c.id === s.activeId)?.projectId,
+  );
   const handleNewChat = () => {
     // Don't create a new chat if the current one is empty
-    if (messages.length === 0) {
+    if (messages.length === 0 && !activeInProject) {
       navigate('/');
       return;
     }
@@ -201,6 +206,9 @@ export function Sidebar() {
               />
             </div>
           </div>
+
+          {/* Fork de Javi: proyectos */}
+          <ProjectList />
 
           {/* Conversation list */}
           <div className="flex-1 overflow-y-auto px-2">

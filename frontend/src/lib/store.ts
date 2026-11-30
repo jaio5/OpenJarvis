@@ -15,6 +15,7 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent } from './api';
+import { listProjects, type Project } from './projects-api';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -215,8 +216,13 @@ interface AppState {
   // Actions: conversations
   loadConversations: () => void;
   importOverlayConversation: () => Promise<void>;
-  createConversation: (model?: string) => string;
+  /** Fork de Javi: `projectId` crea el chat dentro de un proyecto. */
+  createConversation: (model?: string, projectId?: string) => string;
   selectConversation: (id: string) => void;
+
+  // Fork de Javi: proyectos (lista compartida por la barra lateral y la página).
+  projects: Project[];
+  refreshProjects: () => Promise<void>;
   deleteConversation: (id: string) => void;
   loadMessages: (conversationId: string | null) => void;
   addMessage: (conversationId: string, message: ChatMessage) => void;
@@ -377,7 +383,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    createConversation: (model?: string) => {
+    createConversation: (model?: string, projectId?: string) => {
       const store = loadConversations();
       const conv: Conversation = {
         id: generateId(),
@@ -386,6 +392,7 @@ export const useAppStore = create<AppState>((set, get) => {
         updatedAt: Date.now(),
         model: model || get().selectedModel || 'default',
         messages: [],
+        ...(projectId ? { projectId } : {}),
       };
       store.conversations[conv.id] = conv;
       store.activeId = conv.id;
@@ -398,6 +405,15 @@ export const useAppStore = create<AppState>((set, get) => {
         messages: [],
       });
       return conv.id;
+    },
+
+    projects: [],
+    refreshProjects: async () => {
+      try {
+        set({ projects: await listProjects() });
+      } catch {
+        // Servidor sin arrancar o sin la ruta de proyectos: lista vacía.
+      }
     },
 
     selectConversation: (id: string) => {

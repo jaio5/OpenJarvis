@@ -157,6 +157,85 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+def _to_chat_messages(messages: list[Message]) -> list:
+    """Convert core ``Message`` objects back to Pydantic ``ChatMessage``."""
+    from openjarvis.server.models import ChatMessage
+
+    return [
+        ChatMessage(
+            role=msg.role.value,
+            content=msg.content,
+            name=msg.name,
+            tool_calls=[
+                {
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_call.name,
+                        "arguments": tool_call.arguments,
+                    },
+                }
+                for tool_call in (msg.tool_calls or [])
+            ]
+            or None,
+            tool_call_id=getattr(msg, "tool_call_id", None),
+            images=getattr(msg, "images", None) or None,
+        )
+        for msg in messages
+    ]
+
+
+def _merge_project_system(
+    messages: list[Message],
+    project_text: str,
+    *,
+    add_identity: bool,
+    app_config=None,
+) -> list[Message]:
+    """Fork de Javi: fold the project block into ONE leading system message.
+
+    On the direct engine paths (``add_identity=True``) the server identity is
+    applied first: once the project block sits in a system message,
+    ``_ensure_identity_prompt`` would take it for caller grounding and stop
+    adding the identity. If memory injection already ran, the identity is
+    already in that system message and is not added twice. On the agent path
+    the agent's ``SystemPromptBuilder`` builds the identity and folds this
+    system message in after it, so it is not added here.
+    """
+    if add_identity:
+        messages = _ensure_identity_prompt(messages, app_config)
+    system_messages = [m for m in messages if m.role == Role.SYSTEM]
+    rest = [m for m in messages if m.role != Role.SYSTEM]
+    parts = [m.text for m in system_messages if m.text]
+    parts.append(project_text)
+    if system_messages:
+        combined = replace(system_messages[0], content="\n\n".join(parts))
+    else:
+        combined = Message(role=Role.SYSTEM, content="\n\n".join(parts))
+    return [combined, *rest]
+
+
+def _apply_project_context(request_body, *, add_identity: bool, app_config=None):
+    """Fork de Javi: add the project's instructions and relevant chunks."""
+    from openjarvis.server.projects_router import build_project_prompt
+
+    query = ""
+    for m in reversed(request_body.messages):
+        if m.role == "user" and m.content:
+            query = m.content
+            break
+    text = build_project_prompt(request_body.project_id, query)
+    if not text:
+        return
+    messages = _merge_project_system(
+        _to_messages(request_body.messages),
+        text,
+        add_identity=add_identity,
+        app_config=app_config,
+    )
+    request_body.messages = _to_chat_messages(messages)
+
+
 def _mark_action_request(request_body) -> None:
     """Fork de Javi: flag requests that ask for an action on the PC."""
     query = ""
@@ -289,35 +368,28 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 )
                 # Rebuild after identity/context merging so downstream engine
                 # adapters always receive exactly one system message.
-                from openjarvis.server.models import ChatMessage
-
-                new_msgs = []
-                for msg in enriched:
-                    new_msgs.append(
-                        ChatMessage(
-                            role=msg.role.value,
-                            content=msg.content,
-                            name=msg.name,
-                            tool_calls=[
-                                {
-                                    "id": tool_call.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": tool_call.name,
-                                        "arguments": tool_call.arguments,
-                                    },
-                                }
-                                for tool_call in (msg.tool_calls or [])
-                            ]
-                            or None,
-                            tool_call_id=getattr(msg, "tool_call_id", None),
-                            images=getattr(msg, "images", None) or None,
-                        )
-                    )
-                request_body.messages = new_msgs
+                request_body.messages = _to_chat_messages(enriched)
         except Exception:
             logging.getLogger("openjarvis.server").debug(
                 "Memory context injection failed",
+                exc_info=True,
+            )
+
+    # Fork de Javi: chat dentro de un proyecto. Va después de la memoria para
+    # quedar al final del único mensaje de sistema (identidad, memoria,
+    # proyecto).
+    if request_body.project_id and request_body.messages:
+        try:
+            await asyncio.to_thread(
+                _apply_project_context,
+                request_body,
+                add_identity=not use_server_agent,
+                app_config=config,
+            )
+        except Exception:
+            logging.getLogger("openjarvis.server").warning(
+                "No se pudo aplicar el contexto del proyecto %s",
+                request_body.project_id,
                 exc_info=True,
             )
 

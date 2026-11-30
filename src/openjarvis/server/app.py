@@ -503,6 +503,10 @@ def create_app(
     from openjarvis.server.attachments_router import router as attachments_router
 
     app.include_router(attachments_router)
+    # Fork de Javi: proyectos (instrucciones y archivos de conocimiento).
+    from openjarvis.server.projects_router import router as projects_router
+
+    app.include_router(projects_router)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup

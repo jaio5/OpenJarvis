@@ -150,6 +150,8 @@ export interface Conversation {
   updatedAt: number;
   model: string;
   messages: ChatMessage[];
+  /** Fork de Javi: proyecto al que pertenece el chat. */
+  projectId?: string;
 }
 
 export interface ConversationStore {
