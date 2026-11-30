@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search, Brain, X, FileText, Loader2 } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Brain, X, FileText, Loader2, FolderOpen } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
@@ -125,6 +126,14 @@ export function InputArea() {
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
   const corpusSync = useResearchCorpusSync(deepResearch);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
+  // Fork de Javi: proyecto del chat activo (se manda como project_id).
+  const navigate = useNavigate();
+  const activeProjectId = useAppStore(
+    (s) => s.conversations.find((c) => c.id === s.activeId)?.projectId,
+  );
+  const activeProjectName = useAppStore((s) =>
+    activeProjectId ? s.projects.find((p) => p.id === activeProjectId)?.name : undefined,
+  );
 
   const {
     state: speechState,
@@ -259,6 +268,10 @@ export function InputArea() {
     if (!convId) {
       convId = createConversation(selectedModel);
     }
+
+    const projectId = useAppStore
+      .getState()
+      .conversations.find((c) => c.id === convId)?.projectId;
 
     const userMsg: ChatMessage = {
       id: generateId(),
@@ -464,6 +477,7 @@ export function InputArea() {
           temperature,
           max_tokens: maxTokens,
           ...(think ? { think: true } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
         },
         controller.signal,
       )) {
@@ -685,6 +699,22 @@ export function InputArea() {
             <Brain size={12} />
             Pensar
           </button>
+          {activeProjectId && (
+            <button
+              type="button"
+              onClick={() => navigate(`/projects/${activeProjectId}`)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs cursor-pointer min-w-0 max-w-[50%]"
+              style={{
+                background: 'var(--color-accent-subtle)',
+                border: '1px solid var(--color-accent)',
+                color: 'var(--color-accent)',
+              }}
+              title="Este chat usa las instrucciones y los archivos del proyecto. Pulsa para abrirlo."
+            >
+              <FolderOpen size={12} className="shrink-0" />
+              <span className="truncate">Proyecto: {activeProjectName ?? '…'}</span>
+            </button>
+          )}
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
           <div

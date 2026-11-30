@@ -11,6 +11,8 @@ export interface ChatRequest {
   max_tokens?: number;
   /** Fork de Javi: activar el razonamiento del modelo. */
   think?: boolean;
+  /** Fork de Javi: chat dentro de un proyecto (instrucciones + archivos). */
+  project_id?: string;
 }
 
 export async function* streamChat(

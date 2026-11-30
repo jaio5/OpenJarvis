@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { FolderOpen, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useAppStore } from '../../lib/store';
 
@@ -27,6 +27,9 @@ export function ConversationList({ searchQuery }: Props) {
   );
   const selectConversation = useAppStore((s) => s.selectConversation);
   const deleteConversation = useAppStore((s) => s.deleteConversation);
+  // Fork de Javi: etiqueta con el proyecto del chat.
+  const projects = useAppStore((s) => s.projects);
+  const projectName = (id?: string) => (id ? projects.find((p) => p.id === id)?.name : undefined);
 
   const filtered = searchQuery
     ? conversations.filter((c) =>
@@ -77,8 +80,21 @@ export function ConversationList({ searchQuery }: Props) {
               >
                 {conv.title}
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                {formatRelativeTime(conv.updatedAt)}
+              <div
+                className="text-[11px] mt-0.5 flex items-center gap-1.5 min-w-0"
+                style={{ color: 'var(--color-text-tertiary)' }}
+              >
+                <span className="shrink-0">{formatRelativeTime(conv.updatedAt)}</span>
+                {conv.projectId && (
+                  <span
+                    className="inline-flex items-center gap-1 px-1.5 rounded truncate"
+                    style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
+                    title="Chat de proyecto"
+                  >
+                    <FolderOpen size={10} className="shrink-0" />
+                    <span className="truncate">{projectName(conv.projectId) ?? 'Proyecto'}</span>
+                  </span>
+                )}
               </div>
             </button>
             <button

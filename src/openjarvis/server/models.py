@@ -58,6 +58,8 @@ class ChatCompletionRequest(BaseModel):
     tools: Optional[List[Dict[str, Any]]] = None
     # Fork de Javi: activar el razonamiento del modelo ("Pensar").
     think: Optional[bool] = None
+    # Fork de Javi: chat dentro de un proyecto (projects_router.py).
+    project_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
