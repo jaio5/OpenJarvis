@@ -30,6 +30,10 @@ export interface OAuthSetupInfo {
   setup_url: string;
   setup_hint: string;
   has_credentials: boolean;
+  /** Fork de Javi: nombre visible del proveedor («Spotify»). */
+  display_name?: string;
+  /** Fork de Javi: redirect URI exacta que hay que registrar en el proveedor. */
+  redirect_uri?: string;
 }
 
 export interface ConnectorInfo {
@@ -332,7 +336,10 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
         urlLabel: 'Enable Drive API',
       },
       {
-        label: 'Create OAuth credentials: go to Credentials (link below) → click "+ Create Credentials" → choose "OAuth client ID" → Application type: "Web application". Under "Authorized redirect URIs" add this server\'s callback (e.g. http://localhost:1313/v1/connectors/gdrive/oauth/callback — match the host/port your OpenJarvis server is bound to) → click "Create".',
+        // Fork de Javi: el flujo OAuth usa un callback en loopback
+        // (127.0.0.1:8789), que los clientes de escritorio aceptan sin
+        // registrar redirect URI.
+        label: 'Crea las credenciales OAuth: ve a Credenciales (enlace de abajo) → «+ Crear credenciales» → «ID de cliente de OAuth» → tipo de aplicación «Aplicación de escritorio» → «Crear». No hace falta registrar ninguna redirect URI.',
         url: 'https://console.cloud.google.com/apis/credentials',
         urlLabel: 'Open Credentials',
       },

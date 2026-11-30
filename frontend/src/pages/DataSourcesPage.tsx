@@ -24,7 +24,11 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { SOURCE_CATALOG } from '../types/connectors';
 import type { ConnectRequest, ConnectorMeta, SyncStatus, OAuthSetupInfo } from '../types/connectors';
-import { listConnectors, connectSource, disconnectSourceUntilComplete, getConnector, getSyncStatus, triggerSync, startServerOAuth } from '../lib/connectors-api';
+import { listConnectors, connectSource, disconnectSourceUntilComplete, getConnector, getSyncStatus, triggerSync, runOAuthFlow, OAuthCancelledError } from '../lib/connectors-api';
+// Fork de Javi: enlaces externos y OAuth con el navegador del sistema.
+import { openExternalOnClick } from '../lib/openExternal';
+import { OAuthPendingPanel, OAuthSetupGuide } from '../components/connectors/OAuthPanels';
+import type { OAuthPendingInfo } from '../components/connectors/OAuthPanels';
 
 // ---------------------------------------------------------------------------
 // Inline connect form (reused from AgentsPage pattern)
@@ -162,6 +166,8 @@ function GenericConnectPanel({
 }) {
   const [oauthSetup, setOauthSetup] = useState<OAuthSetupInfo | null>(null);
   const [feedUrls, setFeedUrls] = useState('');
+  // Fork de Javi: permite sustituir unas credenciales de app erróneas.
+  const [replaceCredentials, setReplaceCredentials] = useState(false);
 
   useEffect(() => {
     if (authType !== 'oauth') return;
@@ -250,12 +256,13 @@ function GenericConnectPanel({
   }
 
   // auth_type === 'oauth' (default for anything else without a catalog entry)
-  if (oauthSetup?.has_credentials) {
+  const providerName = oauthSetup?.display_name || oauthSetup?.provider || displayName;
+  if (oauthSetup?.has_credentials && !replaceCredentials) {
     return (
       <div>
         <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 10 }}>
-          OAuth app credentials are already configured. Continue directly to
-          {oauthSetup.provider ? ` ${oauthSetup.provider}` : ' the provider'} sign-in.
+          Las credenciales de tu app de {providerName} ya están guardadas. Pulsa
+          el botón para autorizar el acceso en el navegador.
         </div>
         <button
           onClick={onOAuthStart}
@@ -268,7 +275,15 @@ function GenericConnectPanel({
             cursor: loading || disabled ? 'default' : 'pointer',
           }}
         >
-          {loading ? 'Connecting...' : `Continue with ${oauthSetup.provider || displayName}`}
+          {loading ? 'Conectando…' : `Continuar con ${providerName}`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setReplaceCredentials(true)}
+          disabled={loading || disabled}
+          style={{ marginTop: 6, background: 'none', border: 'none', padding: 0, color: 'var(--color-text-tertiary)', fontSize: 11, textDecoration: 'underline', cursor: 'pointer' }}
+        >
+          Usar otro Client ID / Client Secret
         </button>
       </div>
     );
@@ -276,28 +291,11 @@ function GenericConnectPanel({
 
   return (
     <div>
-      {oauthSetup && !oauthSetup.has_credentials && (
-        <div style={{
-          background: 'var(--color-bg)',
-          border: '1px solid var(--color-border)',
-          borderRadius: 6, padding: 10, marginBottom: 10,
-        }}>
-          <div style={{ color: 'var(--color-accent-purple)', fontSize: 10, fontWeight: 600, marginBottom: 3 }}>
-            SETUP REQUIRED
-          </div>
-          <div style={{ fontSize: 12, marginBottom: 6 }}>{oauthSetup.setup_hint}</div>
-          <a
-            href={oauthSetup.setup_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: 'var(--color-accent)', fontSize: 11, textDecoration: 'underline' }}
-          >
-            Open developer dashboard &rarr;
-          </a>
-        </div>
+      {oauthSetup && (
+        <OAuthSetupGuide setup={oauthSetup} displayName={providerName} />
       )}
       <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 10 }}>
-        Paste the Client ID and Client Secret from the app you created above.
+        Pega el Client ID y el Client Secret de la app que has creado.
       </div>
       <InlineConnectForm
         fields={[
@@ -586,6 +584,7 @@ function GmailOAuthAdvanced({
               href="https://console.cloud.google.com/apis/credentials"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={openExternalOnClick}
               style={{ color: 'var(--color-accent)', textDecoration: 'underline' }}
             >
               Google Cloud Credentials →
@@ -897,6 +896,15 @@ function DataSourcesSection() {
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [connectStage, setConnectStage] = useState<string>('');
   const [connectError, setConnectError] = useState<string>('');
+  // Fork de Javi: autorización OAuth en curso (enlace visible + cancelar).
+  const [oauthPending, setOauthPending] = useState<OAuthPendingInfo | null>(null);
+  const oauthAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => oauthAbortRef.current?.abort(), []);
+  const cancelOAuth = () => oauthAbortRef.current?.abort();
+  // La tarjeta unificada de Gmail (gmail_imap) lanza el OAuth de `gmail`.
+  const oauthPendingFor = (cardId: string) =>
+    oauthPending?.connectorId === cardId
+    || (cardId === 'gmail_imap' && oauthPending?.connectorId === 'gmail');
 
   useEffect(() => () => disconnectAbortRef.current?.abort(), []);
 
@@ -964,8 +972,29 @@ function DataSourcesSection() {
       // and wait for the callback to flip the connector to connected. Without
       // this the connector would stay "pending" forever — the exact #512 bug.
       if (req === null || resp?.status === 'oauth_required') {
-        setConnectStage('Opening provider sign-in...');
-        await startServerOAuth(id, resp?.oauth_start);
+        // Fork de Javi: el navegador se abre con el plugin shell de Tauri y
+        // el enlace queda visible para copiarlo; con plazo y «Cancelar».
+        setConnectStage('Abriendo el navegador para autorizar…');
+        const controller = new AbortController();
+        oauthAbortRef.current = controller;
+        try {
+          await runOAuthFlow(id, {
+            signal: controller.signal,
+            onSession: (session, browserOpened) => {
+              const name = connectors.find((c) => c.connector_id === id)?.display_name ?? id;
+              setOauthPending({
+                connectorId: id,
+                providerName: session.provider === 'google' ? 'Google' : name,
+                authUrl: session.auth_url,
+                browserOpened,
+                expiresAt: session.expires_at,
+              });
+            },
+          });
+        } finally {
+          if (oauthAbortRef.current === controller) oauthAbortRef.current = null;
+          setOauthPending(null);
+        }
       }
 
       setConnectStage('Connected! Starting sync...');
@@ -1000,7 +1029,9 @@ function DataSourcesSection() {
       loadConnectors();
       loadSyncStatuses();
     } catch (err: any) {
-      let errorMsg = err.message || 'Connection failed';
+      let errorMsg = err instanceof OAuthCancelledError
+        ? 'Autorización cancelada.'
+        : err.message || 'Connection failed';
       if (id === 'gmail_imap' && (errorMsg.includes('auth') || errorMsg.includes('credentials') || errorMsg.includes('LOGIN'))) {
         errorMsg = 'Invalid credentials — make sure you\'re using an App Password (16 characters), not your regular Gmail password.';
       }
@@ -1218,6 +1249,7 @@ function DataSourcesSection() {
                             href={step.url}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={openExternalOnClick}
                             style={{ color: 'var(--color-accent)', fontSize: 11, textDecoration: 'underline' }}
                           >
                             {step.urlLabel || 'Open'} &rarr;
@@ -1255,7 +1287,10 @@ function DataSourcesSection() {
                       </details>
                     )}
                     {/* Connection progress */}
-                    {connectingId === c.connector_id && connectStage && (
+                    {oauthPending && oauthPendingFor(c.connector_id) && (
+                      <OAuthPendingPanel info={oauthPending} onCancel={cancelOAuth} />
+                    )}
+                    {connectingId === c.connector_id && connectStage && !oauthPending && (
                       <div style={{ marginTop: 8 }}>
                         <div style={{
                           display: 'flex', alignItems: 'center', gap: 6,
@@ -1301,7 +1336,10 @@ function DataSourcesSection() {
                       onConnect={(req) => handleConnect(c.connector_id, req)}
                       onOAuthStart={() => handleConnect(c.connector_id, null)}
                     />
-                    {connectingId === c.connector_id && connectStage && (
+                    {oauthPending && oauthPendingFor(c.connector_id) && (
+                      <OAuthPendingPanel info={oauthPending} onCancel={cancelOAuth} />
+                    )}
+                    {connectingId === c.connector_id && connectStage && !oauthPending && (
                       <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-warning)' }}>
                         {connectStage}
                       </div>
@@ -1474,6 +1512,7 @@ function SendBlueSection({
               href="https://sendblue.co"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={openExternalOnClick}
               style={{ color: 'var(--color-accent)', fontSize: 12, textDecoration: 'underline' }}
             >
               1. Sign up at sendblue.co &rarr;
@@ -1484,6 +1523,7 @@ function SendBlueSection({
               href="https://dashboard.sendblue.co/api-credentials"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={openExternalOnClick}
               style={{ color: 'var(--color-accent)', fontSize: 12, textDecoration: 'underline' }}
             >
               2. Go to your API Credentials page &rarr;
@@ -1567,7 +1607,7 @@ function SendBlueSection({
             </div>
           )}
           <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 8 }}>
-            Don't have ngrok? <a href="https://ngrok.com/download" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)', textDecoration: 'underline' }}>Download it free</a>. You can also skip this step and register the webhook later.
+            Don't have ngrok? <a href="https://ngrok.com/download" target="_blank" rel="noopener noreferrer" onClick={openExternalOnClick} style={{ color: 'var(--color-accent)', textDecoration: 'underline' }}>Download it free</a>. You can also skip this step and register the webhook later.
           </div>
         </div>
       ),

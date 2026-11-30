@@ -71,6 +71,9 @@ def _ensure_connectors_registered() -> None:
                 and not mod_name.endswith("retriever")
                 and not mod_name.endswith("sync_engine")
                 and not mod_name.endswith("oauth")
+                # Fork de Javi: guarda las sesiones OAuth vivas (con su
+                # servidor de callback); recargarlo las perdería.
+                and not mod_name.endswith("oauth_session")
                 # Registers nothing; reloading it would only swap out the
                 # OllamaEmbedder class under anyone holding (or patching) it.
                 and not mod_name.endswith("embeddings")
@@ -488,8 +491,12 @@ def create_connectors_router():
                 has_creds = get_client_credentials(provider) is not None
                 oauth_setup = {
                     "provider": provider.name,
+                    "display_name": provider.display_name,
                     "setup_url": provider.setup_url,
                     "setup_hint": provider.setup_hint,
+                    # Fork de Javi: la redirect URI exacta que usa la sesión
+                    # OAuth, para que la UI la muestre con botón de copiar.
+                    "redirect_uri": provider.redirect_uri,
                     "has_credentials": has_creds,
                 }
         except Exception:
@@ -812,12 +819,15 @@ def create_connectors_router():
         _reject_pending_disconnect(connector_id)
 
         if error:
+            import html as _html
+
             _style = "font-family:system-ui;text-align:center;padding:60px"
             return HTMLResponse(
                 content=(
                     f"<html><body style='{_style}'>"
                     f"<h2 style='color:#ef4444'>Authorization Failed</h2>"
-                    f"<p>{error}</p>"
+                    # Fork de Javi: ``error`` viene de la URL; se escapa.
+                    f"<p>{_html.escape(error)}</p>"
                     "<script>setTimeout(()=>window.close(),3000)</script>"
                     "</body></html>"
                 ),
@@ -840,8 +850,12 @@ def create_connectors_router():
         redirect_uri = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
         try:
-            tokens = _exchange_token(
-                provider, code, client_id, client_secret, redirect_uri
+            # Fork de Javi: el canje es una petición HTTP síncrona (hasta 30 s);
+            # en un hilo para no bloquear el event loop del servidor.
+            from starlette.concurrency import run_in_threadpool
+
+            tokens = await run_in_threadpool(
+                _exchange_token, provider, code, client_id, client_secret, redirect_uri
             )
             access_token = require_access_token(tokens)
         except Exception as exc:
@@ -881,6 +895,71 @@ def create_connectors_router():
                 "</body></html>"
             )
         )
+
+    # ------------------------------------------------------------------
+    # Fork de Javi: sesiones OAuth para la app de escritorio.
+    #
+    # La UI ya no abre /oauth/start en un popup (en Tauri/WebView2 ese
+    # ``window.open`` se descarta y la app se quedaba esperando 3 minutos).
+    # Ahora pide aquí la URL de autorización, la abre en el navegador del
+    # sistema con el plugin shell y la muestra para copiarla; el callback lo
+    # recibe un servidor de loopback en un hilo propio, con la redirect URI
+    # fija del proveedor (la misma que se pide registrar), plazo máximo y
+    # cancelación que libera el puerto.
+    # ------------------------------------------------------------------
+
+    from openjarvis.connectors.oauth_session import (
+        OAuthSessionError,
+        get_session_manager,
+    )
+
+    _oauth_sessions = get_session_manager()
+
+    def _forget_provider_instances(session: Any) -> None:
+        for cid in session.provider.connector_ids:
+            _instances.pop(cid, None)
+
+    if not getattr(_oauth_sessions, "_router_listener_installed", False):
+        _oauth_sessions.add_connected_listener(_forget_provider_instances)
+        _oauth_sessions._router_listener_installed = True  # type: ignore[attr-defined]
+
+    def _require_oauth_connector(connector_id: str) -> None:
+        _ensure_connectors_registered()
+        if not ConnectorRegistry.contains(connector_id):
+            raise HTTPException(404, f"Connector '{connector_id}' not found")
+
+    @router.post("/{connector_id}/oauth/session")
+    async def oauth_session_start(connector_id: str):
+        """Inicia (o reinicia) el flujo OAuth y devuelve la URL a abrir."""
+        from starlette.concurrency import run_in_threadpool
+
+        _require_oauth_connector(connector_id)
+        _reject_pending_disconnect(connector_id)
+        try:
+            # Enlazar el puerto y cerrar una sesión previa puede esperar un
+            # poco: fuera del event loop.
+            session = await run_in_threadpool(_oauth_sessions.start, connector_id)
+        except OAuthSessionError as exc:
+            raise HTTPException(exc.status_code, str(exc))
+        return session.to_dict()
+
+    @router.get("/{connector_id}/oauth/session")
+    async def oauth_session_status(connector_id: str):
+        """Estado de la sesión OAuth en curso (para el sondeo de la UI)."""
+        _require_oauth_connector(connector_id)
+        session = _oauth_sessions.get(connector_id)
+        if session is None:
+            raise HTTPException(404, "No hay ninguna autorización en curso")
+        return session.to_dict()
+
+    @router.delete("/{connector_id}/oauth/session")
+    async def oauth_session_cancel(connector_id: str):
+        """Cancela la sesión OAuth y libera el puerto de callback."""
+        from starlette.concurrency import run_in_threadpool
+
+        _require_oauth_connector(connector_id)
+        cancelled = await run_in_threadpool(_oauth_sessions.cancel, connector_id)
+        return {"connector_id": connector_id, "cancelled": cancelled}
 
     @router.post("/{connector_id}/sync")
     @_serialized_sync
