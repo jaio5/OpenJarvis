@@ -245,8 +245,21 @@ interface AppState {
   syncConversation: (id: string) => void;
   /** Fork de Javi: sustituir la caché local por lo que dice el servidor. */
   applyServerConversations: (convs: Record<string, Conversation>) => void;
-  /** Fork de Javi: borrar todos los chats (también en el servidor). */
-  clearAllConversations: () => void;
+  /**
+   * Fork de Javi: borrar todos los chats (también en el servidor). Se niega
+   * (devuelve false) mientras se genera una respuesta: hay que pararla antes.
+   */
+  clearAllConversations: () => boolean;
+  /**
+   * Fork de Javi: sustituye todo el historial (importar un JSON exportado).
+   * Las conversaciones que desaparecen se borran también en el servidor y las
+   * nuevas se suben. Devuelve false (sin tocar nada) si se está generando.
+   */
+  replaceAllConversations: (data: {
+    version: 1;
+    conversations: Record<string, Conversation>;
+    activeId: string | null;
+  }) => boolean;
   importOverlayConversation: () => Promise<void>;
   /** Fork de Javi: `projectId` crea el chat dentro de un proyecto. */
   createConversation: (model?: string, projectId?: string) => string;
@@ -463,6 +476,9 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     clearAllConversations: () => {
+      // Fork de Javi: con un stream en curso, su final volvería a escribir y
+      // subir el chat borrado. Quien llama debe pararlo antes (stopStreaming).
+      if (get().streamState.isStreaming) return false;
       const store = loadConversations();
       for (const id of Object.keys(store.conversations)) scheduleDelete(id);
       try {
@@ -471,6 +487,23 @@ export const useAppStore = create<AppState>((set, get) => {
         // nada
       }
       set({ conversations: [], activeId: null, messages: [] });
+      return true;
+    },
+
+    replaceAllConversations: (data) => {
+      if (get().streamState.isStreaming) return false;
+      const before = loadConversations();
+      const incoming = data.conversations ?? {};
+      // Fork de Javi: lo que el JSON sustituye se borra también en el
+      // servidor; si no, volvería en la siguiente sincronización.
+      for (const id of Object.keys(before.conversations)) {
+        if (!incoming[id]) scheduleDelete(id);
+      }
+      const activeId = data.activeId && incoming[data.activeId] ? data.activeId : null;
+      saveConversations({ version: 1, conversations: incoming, activeId });
+      get().loadConversations();
+      for (const id of Object.keys(incoming)) scheduleSync(id);
+      return true;
     },
 
     importOverlayConversation: async () => {

@@ -17,7 +17,8 @@ Ramas: cada mensaje puede llevar ``parentId`` y la conversación guarda en
 
 Rutas (todas solo desde este ordenador):
 
-* ``GET    /v1/conversations[?include_messages=true]``
+* ``GET    /v1/conversations[?include_messages=true][&include_deleted_ids=true]``
+  (devuelve también ``dbId`` y, si se pide, las lápidas en ``deletedIds``)
 * ``POST   /v1/conversations``                 crea (el id es opcional)
 * ``POST   /v1/conversations/import``          sube varias de golpe (migración)
 * ``GET    /v1/conversations/search?q=``       búsqueda de texto completo
@@ -106,6 +107,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     message_id UNINDEXED,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+-- Fork de Javi: lápidas. Prueba positiva de que una conversación se borró
+-- aquí; la app solo borra su copia local si la ve en esta lista.
+CREATE TABLE IF NOT EXISTS deleted_conversations (
+    id         TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL
+);
+-- Fork de Javi: ``db_id`` identifica esta base de datos. Si se borra o se
+-- recrea, cambia, y la app vuelve a subir todo lo que tiene en local.
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 _lock = threading.Lock()
@@ -124,6 +137,10 @@ def _connect() -> Iterator[sqlite3.Connection]:
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         conn.executescript(_SCHEMA)
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('db_id', ?)",
+            (uuid.uuid4().hex,),
+        )
         yield conn
         conn.commit()
     except Exception:
@@ -311,7 +328,14 @@ def _upsert(conn: sqlite3.Connection, body: Dict[str, Any]) -> str:
     _delete_fts(conn, conv_id)
     for seq, msg in enumerate(messages):
         _insert_message(conn, conv_id, msg, seq)
+    # Fork de Javi: subirla otra vez la «resucita»: ya no cuenta como borrada.
+    conn.execute("DELETE FROM deleted_conversations WHERE id = ?", (conv_id,))
     return conv_id
+
+
+def _db_id(conn: sqlite3.Connection) -> str:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'db_id'").fetchone()
+    return row["value"]
 
 
 def _get_row(conn: sqlite3.Connection, conv_id: str) -> sqlite3.Row:
@@ -377,12 +401,31 @@ def search_messages(q: str, limit: int = SEARCH_LIMIT) -> List[Dict[str, Any]]:
 
 
 @router.get("")
-def list_conversations(include_messages: bool = False) -> Dict[str, Any]:
+def list_conversations(
+    include_messages: bool = False, include_deleted_ids: bool = False
+) -> Dict[str, Any]:
+    """Lista las conversaciones.
+
+    Fork de Javi: devuelve siempre ``dbId`` (identidad de esta base de datos)
+    y, con ``include_deleted_ids=true``, ``deletedIds``: las lápidas de las
+    conversaciones borradas aquí.
+    """
     with _lock, _connect() as conn:
         rows = conn.execute(
             "SELECT * FROM conversations ORDER BY updated_at DESC"
         ).fetchall()
-        return {"conversations": [_conv_dict(conn, r, include_messages) for r in rows]}
+        out: Dict[str, Any] = {
+            "conversations": [_conv_dict(conn, r, include_messages) for r in rows],
+            "dbId": _db_id(conn),
+        }
+        if include_deleted_ids:
+            out["deletedIds"] = [
+                r["id"]
+                for r in conn.execute(
+                    "SELECT id FROM deleted_conversations ORDER BY deleted_at, id"
+                ).fetchall()
+            ]
+        return out
 
 
 @router.post("")
@@ -401,6 +444,10 @@ def import_conversations(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Sube varias conversaciones de golpe (migración desde localStorage).
 
     Con ``overwrite=false`` (por defecto) no toca las que ya existen.
+
+    Fork de Javi: se valida conversación a conversación. Una mala (mensaje no
+    válido, id repetido en el lote…) no tumba las demás: va a ``errors`` con
+    su ``index``, su ``id`` (si lo tiene) y el motivo, y no deja nada a medias.
     """
     items = body.get("conversations")
     if not isinstance(items, list):
@@ -408,18 +455,48 @@ def import_conversations(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     overwrite = bool(body.get("overwrite", False))
     imported: List[str] = []
     skipped: List[str] = []
+    errors: List[Dict[str, Any]] = []
+    seen: set[str] = set()
     with _lock, _connect() as conn:
-        for item in items:
+        for index, item in enumerate(items):
+            item_id = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(item_id, str):
+                item_id = None
             if not isinstance(item, dict):
-                raise HTTPException(status_code=422, detail="Conversación no válida")
-            exists = item.get("id") and conn.execute(
-                "SELECT 1 FROM conversations WHERE id = ?", (item["id"],)
+                errors.append(
+                    {"index": index, "id": None, "detail": "Conversación no válida"}
+                )
+                continue
+            if item_id is not None and item_id in seen:
+                errors.append(
+                    {
+                        "index": index,
+                        "id": item_id,
+                        "detail": "Conversación repetida en el lote",
+                    }
+                )
+                continue
+            if item_id is not None:
+                seen.add(item_id)
+            exists = item_id and conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ?", (item_id,)
             ).fetchone()
             if exists and not overwrite:
-                skipped.append(item["id"])
+                skipped.append(item_id)
                 continue
-            imported.append(_upsert(conn, item))
-    return {"imported": imported, "skipped": skipped}
+            # Cada conversación en su propio punto de guardado: si falla, se
+            # deshace solo lo suyo.
+            conn.execute("SAVEPOINT import_item")
+            try:
+                conv_id = _upsert(conn, item)
+            except HTTPException as exc:
+                conn.execute("ROLLBACK TO SAVEPOINT import_item")
+                conn.execute("RELEASE SAVEPOINT import_item")
+                errors.append({"index": index, "id": item_id, "detail": exc.detail})
+                continue
+            conn.execute("RELEASE SAVEPOINT import_item")
+            imported.append(conv_id)
+    return {"imported": imported, "skipped": skipped, "errors": errors}
 
 
 @router.get("/search")
@@ -475,9 +552,24 @@ def patch_conversation(
 @router.delete("/{conv_id}")
 def delete_conversation(conv_id: str) -> Dict[str, Any]:
     with _lock, _connect() as conn:
-        _get_row(conn, conv_id)
-        _delete_fts(conn, conv_id)
-        conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+        # Fork de Javi: la lápida se deja aunque no exista (otra copia local
+        # de esa conversación también debe darse por borrada).
+        conn.execute(
+            "INSERT OR REPLACE INTO deleted_conversations (id, deleted_at)"
+            " VALUES (?, ?)",
+            (conv_id, _now_ms()),
+        )
+        existed = (
+            conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ?", (conv_id,)
+            ).fetchone()
+            is not None
+        )
+        if existed:
+            _delete_fts(conn, conv_id)
+            conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+    if not existed:
+        raise HTTPException(status_code=404, detail="Conversación no encontrada")
     return {"deleted": conv_id}
 
 

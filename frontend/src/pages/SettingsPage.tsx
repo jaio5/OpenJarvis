@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { stopStreaming as stopChatStreaming } from '../lib/useChatSender';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -434,13 +435,19 @@ export function SettingsPage() {
         try {
           const data = JSON.parse(ev.target?.result as string);
           if (data.version === 1) {
-            localStorage.setItem('openjarvis-conversations', JSON.stringify(data));
-            useAppStore.getState().loadConversations();
-            // Fork de Javi: lo importado también se sube al servidor.
-            for (const id of Object.keys(data.conversations ?? {})) {
-              useAppStore.getState().syncConversation(id);
+            // Fork de Javi: el JSON sustituye todo el historial, también en el
+            // servidor (las que no vienen se borran allí; las nuevas se suben).
+            // Antes se para la respuesta en curso, que si no la reescribiría.
+            stopChatStreaming();
+            if (
+              useAppStore.getState().replaceAllConversations({
+                version: 1,
+                conversations: data.conversations ?? {},
+                activeId: data.activeId ?? null,
+              })
+            ) {
+              showSaved();
             }
-            showSaved();
           }
         } catch {}
       };
@@ -456,10 +463,12 @@ export function SettingsPage() {
       setTimeout(() => setConfirmClear(false), 3000);
       return;
     }
-    // Fork de Javi: borra también los chats guardados en el servidor.
-    useAppStore.getState().clearAllConversations();
+    // Fork de Javi: borra también los chats guardados en el servidor. Antes
+    // se para la respuesta en curso: su final resucitaría el chat borrado.
+    stopChatStreaming();
+    const cleared = useAppStore.getState().clearAllConversations();
     setConfirmClear(false);
-    showSaved();
+    if (cleared) showSaved();
   };
 
   return (
