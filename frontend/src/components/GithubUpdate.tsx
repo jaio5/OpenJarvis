@@ -1,6 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GitBranch, RefreshCw, Download } from 'lucide-react';
+import { toast } from 'sonner';
 import { apiFetch } from '../lib/api';
+import { useAppStore } from '../lib/store';
+
+/** Fork de Javi: actualización automática (activada salvo que se desactive). */
+const AUTO_KEY = 'artemisa-auto-update';
+const SNOOZE_KEY = 'artemisa-update-snooze';
+const CHECK_EVERY_MS = 30 * 60 * 1000;
+const COUNTDOWN_MS = 60 * 1000;
+
+export function isAutoUpdateOn(): boolean {
+  return localStorage.getItem(AUTO_KEY) !== '0';
+}
+export function setAutoUpdateOn(on: boolean): void {
+  localStorage.setItem(AUTO_KEY, on ? '1' : '0');
+}
 
 /**
  * Fork de Javi: comprobar y aplicar actualizaciones desde github.com/jaio5/OpenJarvis.
@@ -40,9 +55,14 @@ export function GithubUpdate({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     check();
-  }, [check]);
+    // Solo la instancia de la barra lateral (siempre montada) vuelve a
+    // comprobar cada cierto tiempo; la de Ajustes comprueba al abrirse.
+    if (!compact) return;
+    const id = window.setInterval(check, CHECK_EVERY_MS);
+    return () => window.clearInterval(id);
+  }, [check, compact]);
 
-  const update = async () => {
+  const update = useCallback(async () => {
     setError(null);
     try {
       const res = await apiFetch('/api/javi/update', { method: 'POST' });
@@ -54,9 +74,55 @@ export function GithubUpdate({ compact = false }: { compact?: boolean }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  };
+  }, []);
 
   const behind = status?.behind ?? 0;
+
+  // Actualización automática: aviso con un minuto de margen, sin cortar una
+  // respuesta en curso y sin tocar un repo con cambios locales.
+  const isStreaming = useAppStore((s) => s.streamState.isStreaming);
+  const pendingRef = useRef<{ timer?: number; toastId?: string | number; latest?: string }>({});
+  useEffect(() => {
+    if (!compact || started || !isAutoUpdateOn()) return;
+    const latest = status?.latest;
+    const eligible =
+      !!status?.available && behind > 0 && !status.dirty && !(status.ahead ?? 0) && !!latest;
+    const pending = pendingRef.current;
+    if (!eligible || sessionStorage.getItem(SNOOZE_KEY) === latest) return;
+    if (isStreaming) {
+      // Se reprograma cuando termine la respuesta (este efecto vuelve a correr).
+      if (pending.timer) window.clearTimeout(pending.timer);
+      if (pending.toastId !== undefined) toast.dismiss(pending.toastId);
+      pendingRef.current = {};
+      return;
+    }
+    if (pending.latest === latest && pending.timer) return;
+    const n = behind;
+    const toastId = toast(`Artemisa se actualizará en 1 minuto (${n} cambio${n === 1 ? '' : 's'} nuevo${n === 1 ? '' : 's'}).`, {
+      description: 'Se cerrará, se recompilará y volverá a abrirse sola.',
+      duration: COUNTDOWN_MS,
+      action: { label: 'Ahora', onClick: () => void update() },
+      cancel: {
+        label: 'Posponer',
+        onClick: () => {
+          sessionStorage.setItem(SNOOZE_KEY, latest!);
+          window.clearTimeout(pendingRef.current.timer);
+          pendingRef.current = {};
+        },
+      },
+    });
+    const timer = window.setTimeout(() => {
+      if (!useAppStore.getState().streamState.isStreaming) void update();
+    }, COUNTDOWN_MS);
+    pendingRef.current = { timer, toastId, latest };
+  }, [compact, started, status, behind, isStreaming, update]);
+
+  useEffect(
+    () => () => {
+      if (pendingRef.current.timer) window.clearTimeout(pendingRef.current.timer);
+    },
+    [],
+  );
 
   if (compact) {
     if (!status?.available || behind === 0 || started) return null;
@@ -99,6 +165,7 @@ export function GithubUpdate({ compact = false }: { compact?: boolean }) {
           ))}
         </ul>
       )}
+      <AutoUpdateToggle />
       {status?.dirty && (
         <p className="mb-3 text-xs" style={{ color: 'var(--color-warning)' }}>
           Tienes cambios sin guardar en el código; súbelos o guárdalos antes de actualizar.
@@ -136,5 +203,26 @@ export function GithubUpdate({ compact = false }: { compact?: boolean }) {
         </p>
       )}
     </div>
+  );
+}
+
+function AutoUpdateToggle() {
+  const [on, setOn] = useState(isAutoUpdateOn);
+  return (
+    <label className="mb-3 flex items-start gap-2 text-xs cursor-pointer">
+      <input
+        type="checkbox"
+        checked={on}
+        onChange={(e) => {
+          setOn(e.target.checked);
+          setAutoUpdateOn(e.target.checked);
+        }}
+        className="mt-0.5"
+      />
+      <span>
+        Actualizar automáticamente: comprueba al abrir y cada 30 minutos, avisa un minuto antes
+        (con opción de posponer) y nunca interrumpe una respuesta en curso.
+      </span>
+    </label>
   );
 }
