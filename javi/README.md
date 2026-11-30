@@ -11,6 +11,9 @@ Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
 | Voz activada de serie (micro, lectura y autolectura) | `frontend/src/lib/store.ts` |
 | App "Artemisa" (nombre e icono propios) independiente de la oficial, sin autoactualizar desde el original | `frontend/src-tauri/tauri.conf.json` |
 | Configuración, personalidad e instalador | `javi/` |
+| Modelos en la nube de OpenCode Zen y Go (clave en Ajustes o sesión de OpenCode del PC); `auto` solo los usa si un rol de `model_roles.toml` los nombra, y vuelve a lo local si fallan | `src/openjarvis/engine/opencode.py`, `server/opencode_routes.py` |
+| Adjuntar imágenes y archivos (clip, pegar o arrastrar): imágenes al modelo de visión, PDF/DOCX/texto/código como `<documento>` | `server/attachments_router.py`, `frontend/src/lib/attachments.ts` |
+| Botón «Pensar»: razonamiento del modelo, plegado en la respuesta | `engine/_base.py` (`THINK_MODE`), `Chat/MessageBubble.tsx` |
 
 ## Instalar
 
