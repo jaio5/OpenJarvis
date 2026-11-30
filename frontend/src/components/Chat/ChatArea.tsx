@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { useRef, useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
@@ -11,6 +11,14 @@ import { getArtifactIndex } from '../../lib/artifact-index';
 import artemisaLogo from '../../assets/artemisa.png';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
+import { leafForSibling, parentMap } from '../../lib/branches';
+import {
+  editUserMessage,
+  getThinkPreference,
+  regenerateReply,
+} from '../../lib/useChatSender';
+import { ChatMenu } from './ChatMenu';
+import type { ChatMessage } from '../../types';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -132,6 +140,70 @@ export function ChatArea() {
     }
   };
 
+  // Fork de Javi: ramas. Para cada mensaje visible se calcula cuántas
+  // versiones tiene su turno (hermanos con el mismo padre).
+  const activeConv = useAppStore((s) => s.conversations.find((c) => c.id === s.activeId));
+  const switchBranch = useAppStore((s) => s.switchBranch);
+  const deepResearch = useAppStore((s) => s.deepResearch);
+  const allMessages = activeConv?.messages;
+  const siblingsOf = useMemo(() => {
+    const groups = new Map<string, ChatMessage[]>();
+    const parentOf = new Map<string, string>();
+    if (!allMessages) return { groups, parentOf };
+    const byId = new Map(allMessages.map((m) => [m.id, m]));
+    for (const [id, parent] of parentMap(allMessages)) {
+      const key = parent ?? '';
+      parentOf.set(id, key);
+      const msg = byId.get(id);
+      if (!msg) continue;
+      const list = groups.get(key) ?? [];
+      list.push(msg);
+      groups.set(key, list);
+    }
+    return { groups, parentOf };
+  }, [allMessages]);
+  const branchFor = (msg: ChatMessage) => {
+    if (!activeId || !allMessages) return undefined;
+    const key = siblingsOf.parentOf.get(msg.id);
+    if (key === undefined) return undefined;
+    const siblings = siblingsOf.groups.get(key) ?? [];
+    if (siblings.length < 2) return undefined;
+    return {
+      index: Math.max(0, siblings.findIndex((m) => m.id === msg.id)),
+      total: siblings.length,
+      onSelect: (index: number) => {
+        const leaf = leafForSibling(allMessages, msg.id, index);
+        if (leaf) switchBranch(activeId, leaf);
+      },
+    };
+  };
+  const turnOptions = () => ({ think: getThinkPreference(), deepResearch });
+
+  // Fork de Javi: abrir un mensaje desde la búsqueda (scroll y resaltado breve).
+  const focusMessage = useAppStore((s) => s.focusMessage);
+  const clearFocusMessage = useAppStore((s) => s.clearFocusMessage);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusMessage) return;
+    const raf = requestAnimationFrame(() => {
+      const el = listRef.current?.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(focusMessage.id)}"]`,
+      );
+      if (!el) return;
+      shouldAutoScroll.current = false;
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+      setFlashId(focusMessage.id);
+      clearFocusMessage();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [focusMessage, messages, clearFocusMessage]);
+  useEffect(() => {
+    if (!flashId) return;
+    const t = setTimeout(() => setFlashId(null), 2400);
+    return () => clearTimeout(t);
+  }, [flashId]);
+
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
   // Fork de Javi: versiones de los artefactos (compartido con el panel).
   const artifactIndex = getArtifactIndex(messages);
@@ -141,7 +213,9 @@ export function ChatArea() {
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0">
+      <div className="flex items-center justify-end gap-1 px-3 py-1.5 shrink-0">
+        {/* Fork de Javi: menú del chat (exportar…) */}
+        {activeConv && messages.length > 0 && <ChatMenu conversation={activeConv} />}
         <button
           onClick={toggleSystemPanel}
           className="p-1.5 rounded-md transition-colors cursor-pointer"
@@ -239,12 +313,29 @@ export function ChatArea() {
               const isLastAssistant =
                 i === messages.length - 1 && msg.role === 'assistant';
               return (
-                <MessageBubble
+                <div
                   key={msg.id}
-                  message={msg}
-                  isLive={isLastAssistant && isCurrentChatStreaming}
-                  artifactIndex={artifactIndex}
-                />
+                  data-message-id={msg.id}
+                  className={flashId === msg.id ? 'message-flash' : undefined}
+                >
+                  <MessageBubble
+                    message={msg}
+                    isLive={isLastAssistant && isCurrentChatStreaming}
+                    artifactIndex={artifactIndex}
+                    branch={branchFor(msg)}
+                    actionsDisabled={streamState.isStreaming}
+                    onEdit={
+                      msg.role === 'user' && activeId
+                        ? (text) => void editUserMessage(activeId, msg.id, text, turnOptions())
+                        : undefined
+                    }
+                    onRegenerate={
+                      msg.role === 'assistant' && activeId
+                        ? () => void regenerateReply(activeId, msg.id, turnOptions())
+                        : undefined
+                    }
+                  />
+                </div>
               );
             })}
             {(() => {

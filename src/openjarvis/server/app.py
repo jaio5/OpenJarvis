@@ -507,6 +507,12 @@ def create_app(
     from openjarvis.server.projects_router import router as projects_router
 
     app.include_router(projects_router)
+    # Fork de Javi: conversaciones guardadas en el servidor (con búsqueda).
+    from openjarvis.server.conversations_router import (
+        router as conversations_router,
+    )
+
+    app.include_router(conversations_router)
     # Fork de Javi: conectores MCP configurables desde la app.
     from openjarvis.server.mcp_routes import router as mcp_router
 

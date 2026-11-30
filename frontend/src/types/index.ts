@@ -151,6 +151,11 @@ export interface ChatMessage {
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
   audio?: { url: string };
+  /**
+   * Fork de Javi: mensaje anterior en la rama (null = primero). Sin definir
+   * en los datos antiguos: entonces cuelga del mensaje anterior de la lista.
+   */
+  parentId?: string | null;
 }
 
 export interface Conversation {
@@ -162,6 +167,11 @@ export interface Conversation {
   messages: ChatMessage[];
   /** Fork de Javi: proyecto al que pertenece el chat. */
   projectId?: string;
+  /**
+   * Fork de Javi: último mensaje de la rama visible. `messages` guarda todas
+   * las ramas; lo que se ve es el camino hasta esta hoja (ver lib/branches.ts).
+   */
+  activeLeafId?: string;
 }
 
 export interface ConversationStore {

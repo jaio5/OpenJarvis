@@ -1,11 +1,11 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
-import { Copy, Check, Brain, ChevronRight, FileText } from 'lucide-react';
+import { Copy, Check, Brain, ChevronLeft, ChevronRight, FileText, Pencil, RefreshCw } from 'lucide-react';
 import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
@@ -27,6 +27,129 @@ interface Props {
   isLive?: boolean;
   /** Fork de Javi: versiones de los artefactos de la conversación (para la etiqueta «v2»). */
   artifactIndex?: ArtifactIndex;
+  /** Fork de Javi: versiones de este turno (selector ← 1/2 →). */
+  branch?: BranchControl;
+  /** Fork de Javi: editar un mensaje del usuario (crea una rama nueva). */
+  onEdit?: (content: string) => void;
+  /** Fork de Javi: regenerar esta respuesta (otra versión). */
+  onRegenerate?: () => void;
+  /** Mientras se genera en este chat no se puede editar, regenerar ni cambiar de rama. */
+  actionsDisabled?: boolean;
+}
+
+export interface BranchControl {
+  index: number;
+  total: number;
+  onSelect: (index: number) => void;
+}
+
+/** Fork de Javi: selector de versiones de un turno, como en Claude. */
+function BranchSelector({ branch, disabled }: { branch?: BranchControl; disabled?: boolean }) {
+  if (!branch || branch.total < 2) return null;
+  const { index, total, onSelect } = branch;
+  const btn = 'p-0.5 rounded cursor-pointer disabled:opacity-30 disabled:cursor-default';
+  return (
+    <div
+      className="inline-flex items-center gap-0.5 text-xs tabular-nums select-none"
+      style={{ color: 'var(--color-text-tertiary)' }}
+      role="group"
+      aria-label="Versiones de este mensaje"
+    >
+      <button
+        type="button"
+        className={btn}
+        disabled={disabled || index === 0}
+        onClick={() => onSelect(index - 1)}
+        title="Versión anterior"
+        aria-label="Versión anterior"
+      >
+        <ChevronLeft size={14} />
+      </button>
+      <span aria-live="polite">
+        {index + 1}/{total}
+      </span>
+      <button
+        type="button"
+        className={btn}
+        disabled={disabled || index === total - 1}
+        onClick={() => onSelect(index + 1)}
+        title="Versión siguiente"
+        aria-label="Versión siguiente"
+      >
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** Fork de Javi: caja para editar un mensaje del usuario. */
+function EditBox({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(initial);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 320) + 'px';
+  }, [text]);
+  const canSave = text.trim().length > 0 && text.trim() !== initial.trim();
+  return (
+    <div
+      className="w-full max-w-[85%] rounded-xl p-2"
+      style={{ background: 'var(--color-input-bg)', border: '1px solid var(--color-accent)' }}
+    >
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Enter' && !e.shiftKey && canSave) {
+            e.preventDefault();
+            onSave(text);
+          }
+        }}
+        rows={1}
+        dir="auto"
+        aria-label="Editar mensaje"
+        className="w-full bg-transparent outline-none resize-none text-sm leading-relaxed px-2 py-1"
+        style={{ color: 'var(--color-text)' }}
+      />
+      <div className="flex justify-end gap-2 mt-1">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-3 py-1 rounded-lg text-xs cursor-pointer"
+          style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave(text)}
+          disabled={!canSave}
+          className="px-3 py-1 rounded-lg text-xs cursor-pointer disabled:opacity-40 disabled:cursor-default"
+          style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+        >
+          Enviar
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function getTextContent(node: any): string {
@@ -180,8 +303,17 @@ function UserAttachments({ message }: { message: ChatMessage }) {
   );
 }
 
-export function MessageBubble({ message, isLive = false, artifactIndex }: Props) {
+export function MessageBubble({
+  message,
+  isLive = false,
+  artifactIndex,
+  branch,
+  onEdit,
+  onRegenerate,
+  actionsDisabled = false,
+}: Props) {
   const isUser = message.role === 'user';
+  const [editing, setEditing] = useState(false);
 
   const split = useMemo(() => splitThink(message.content), [message.content]);
   const cleanContent = split.answer;
@@ -233,8 +365,23 @@ export function MessageBubble({ message, isLive = false, artifactIndex }: Props)
   );
 
   if (isUser) {
+    if (editing && onEdit) {
+      return (
+        <div className="flex flex-col items-end mb-4">
+          <UserAttachments message={message} />
+          <EditBox
+            initial={message.content}
+            onCancel={() => setEditing(false)}
+            onSave={(text) => {
+              setEditing(false);
+              onEdit(text);
+            }}
+          />
+        </div>
+      );
+    }
     return (
-      <div className="flex flex-col items-end mb-4">
+      <div className="group flex flex-col items-end mb-4">
         <UserAttachments message={message} />
         <div
           dir="auto"
@@ -248,6 +395,22 @@ export function MessageBubble({ message, isLive = false, artifactIndex }: Props)
           }}
         >
           {message.content}
+        </div>
+        {/* Fork de Javi: editar y versiones del turno */}
+        <div className="flex items-center gap-1 mt-1 min-h-[22px]">
+          {onEdit && !actionsDisabled && (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+              style={{ color: 'var(--color-text-tertiary)' }}
+              title="Editar el mensaje y volver a preguntar (crea una versión nueva)"
+            >
+              <Pencil size={12} />
+              Editar
+            </button>
+          )}
+          <BranchSelector branch={branch} disabled={actionsDisabled} />
         </div>
       </div>
     );
@@ -307,6 +470,20 @@ export function MessageBubble({ message, isLive = false, artifactIndex }: Props)
         {!isUser && !isLive && (
           <SpeakMessageButton messageId={message.id} content={plainText} />
         )}
+        {/* Fork de Javi: regenerar y versiones de la respuesta */}
+        {onRegenerate && !isLive && !actionsDisabled && (
+          <button
+            type="button"
+            onClick={onRegenerate}
+            className="p-1 rounded opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+            style={{ color: 'var(--color-text-tertiary)' }}
+            title="Regenerar la respuesta"
+            aria-label="Regenerar"
+          >
+            <RefreshCw size={14} />
+          </button>
+        )}
+        <BranchSelector branch={branch} disabled={actionsDisabled || isLive} />
       </div>
       <XRayFooter
         usage={message.usage}
