@@ -92,8 +92,14 @@ def _build_serve_tools(
     memory_backend: object = None,
     channel_backend: object = None,
     managed_mcp_tools: list | None = None,
+    filter_mcp: bool = True,
 ) -> list:
-    """Instantiate configured tools for ``jarvis serve`` and wire dependencies."""
+    """Instantiate configured tools for ``jarvis serve`` and wire dependencies.
+
+    Fork de Javi: ``filter_mcp=False`` deja pasar todas las herramientas MCP
+    (las de los conectores de la app, ``mcp.json``) aunque ``tools.enabled``
+    esté configurado: el conector ya es una elección explícita.
+    """
     import openjarvis.tools  # noqa: F401  # trigger registration
     from openjarvis.core.registry import ToolRegistry
     from openjarvis.tools._paths import file_tool_kwargs
@@ -120,7 +126,7 @@ def _build_serve_tools(
     )
 
     mcp_tools = managed_mcp_tools or []
-    if tools_configured:
+    if tools_configured and filter_mcp:
         mcp_tools = [tool for tool in mcp_tools if tool.spec.name in allowed]
     if mcp_tools:
         existing = {t.spec.name for t in tools}
@@ -405,12 +411,22 @@ def serve(
     resolved_tools: list = []
     managed_mcp_tools: list = []
     mcp_clients: list = []
+    mcp_from_app_store = False
     try:
         from openjarvis.mcp.loader import load_mcp_tools_from_config
 
         managed_mcp_tools, mcp_clients = load_mcp_tools_from_config(
             config.tools.mcp, config_dir=config._config_dir
         )
+        # Fork de Javi: sin [tools.mcp] servers en config.toml, se usan los
+        # conectores MCP configurados desde la app (mcp.json).
+        from openjarvis.mcp import app_store
+
+        if app_store.mcp_enabled(config) and not app_store.config_defines_servers(
+            config
+        ):
+            managed_mcp_tools, mcp_clients = app_store.load_store_tools()
+            mcp_from_app_store = True
     except Exception as exc:
         logger.warning("Managed-agent MCP tools failed to load: %s", exc)
 
@@ -436,6 +452,7 @@ def serve(
                         model_name=model_name,
                         memory_backend=memory_backend,
                         managed_mcp_tools=managed_mcp_tools,
+                        filter_mcp=not mcp_from_app_store,
                     )
 
                     if tools:
@@ -547,6 +564,7 @@ def serve(
                             memory_backend=memory_backend,
                             channel_backend=channel_bridge,
                             managed_mcp_tools=managed_mcp_tools,
+                            filter_mcp=not mcp_from_app_store,
                         )
             except Exception as exc:
                 logger.warning("Channel tools failed to load: %s", exc)

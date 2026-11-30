@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
+import shutil
 import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from openjarvis.mcp.protocol import MCPRequest, MCPResponse
 
@@ -73,10 +75,14 @@ class StdioTransport(MCPTransport):
         command: List[str],
         *,
         response_timeout: float = 600.0,
+        env: Optional[Dict[str, str]] = None,
     ) -> None:
         if response_timeout <= 0:
             raise ValueError("response_timeout must be positive")
         self._command = command
+        # Fork de Javi: variables de entorno extra para el proceso (se suman
+        # a las del servidor). Pueden ser secretos: no se registran en logs.
+        self._env = dict(env) if env else None
         self._response_timeout = response_timeout
         self._process: Optional[subprocess.Popen[str]] = None
         self._stdout_queue: queue.Queue[Any] = queue.Queue(
@@ -94,12 +100,28 @@ class StdioTransport(MCPTransport):
 
     def _start(self) -> None:
         """Start the subprocess."""
+        command = list(self._command)
+        popen_kwargs: Dict[str, Any] = {}
+        if self._env:
+            popen_kwargs["env"] = {**os.environ, **self._env}
+        if os.name == "nt":
+            # Fork de Javi: en Windows, ``npx``/``uvx`` son .cmd y Popen no los
+            # encuentra sin la ruta completa; además, sin ventana de consola
+            # para no robar el foco.
+            if command:
+                resolved = shutil.which(command[0])
+                if resolved:
+                    command[0] = resolved
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._process = subprocess.Popen(
-            self._command,
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            **popen_kwargs,
         )
         self._reader_thread = threading.Thread(
             target=self._read_stdout,

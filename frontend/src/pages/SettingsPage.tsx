@@ -39,6 +39,7 @@ import {
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { GithubUpdate } from '../components/GithubUpdate';
 import { OpenCodeStatus } from '../components/OpenCodeSettings';
+import { McpConnectors } from '../components/McpConnectors';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -672,6 +673,19 @@ export function SettingsPage() {
             <SettingRow label="OpenCode Zen" description="Pago por uso (Claude, GPT, Gemini, Kimi…)">
               <ApiKeyInput keyName="OPENCODE_API_KEY" placeholder="sk-..." />
             </SettingRow>
+          </Section>
+
+          {/* Fork de Javi: conectores MCP */}
+          <Section title="Conectores MCP">
+            <SettingRow
+              label="Servidores"
+              description="Herramientas externas por MCP (como los conectores de Claude Desktop). Se aplican sin reiniciar."
+            >
+              <span />
+            </SettingRow>
+            <div className="pt-3">
+              <McpConnectors />
+            </div>
           </Section>
 
           {/* API Keys */}
