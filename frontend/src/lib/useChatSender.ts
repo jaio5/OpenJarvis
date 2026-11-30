@@ -25,6 +25,7 @@ import {
   resolveChatEngine,
 } from './chat-telemetry';
 import { stripThinkTags } from './message-text';
+import { hasAttachments } from './attachment-privacy';
 import { buildApiContent } from './attachments';
 import { activePath, parentOf } from './branches';
 import type {
@@ -209,6 +210,10 @@ async function streamAssistantTurn(
       m.id === userMsgId ? images : [],
     ),
   }));
+  // Fork de Javi: las imágenes solo viajan con su mensaje y `contextText`
+  // puede haberse recortado de la caché; los metadatos de adjuntos de todo el
+  // historial dicen al servidor que la conversación es privada.
+  const historyHasAttachments = hasAttachments(history);
 
   const assistantMsg: ChatMessage = {
     id: generateId(),
@@ -263,7 +268,12 @@ async function streamAssistantTurn(
 
   try {
     if (deepResearch) {
-      for await (const ev of streamResearch(content, selectedModel, controller.signal)) {
+      for await (const ev of streamResearch(
+        content,
+        selectedModel,
+        controller.signal,
+        projectId, // Fork de Javi: regla del proyecto privado
+      )) {
         if (ev.type === 'search_call') {
           const trace: ResearchSearchTrace = {
             id: generateId(),
@@ -391,6 +401,7 @@ async function streamAssistantTurn(
           max_tokens: maxTokens,
           ...(think ? { think: true } : {}),
           ...(projectId ? { project_id: projectId } : {}),
+          ...(historyHasAttachments ? { has_attachments: true } : {}),
         },
         controller.signal,
       )) {

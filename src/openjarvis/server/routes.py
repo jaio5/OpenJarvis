@@ -378,6 +378,7 @@ async def _resolve_auto_model(
         fallback=fallback,
         has_images=_has_any_images(request_body),
         has_documents=_has_documents(request_body),
+        has_attachments=bool(request_body.has_attachments),
         private_project=private,
         to_agent=to_agent,
         cloud_unavailable_reason=unavailable,
@@ -427,7 +428,8 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         from openjarvis.engine._base import THINK_MODE
 
         THINK_MODE.set(True)
-    if model == auto_model.AUTO_MODEL_ID:
+    auto_routed = model == auto_model.AUTO_MODEL_ID
+    if auto_routed:
         model, plain_chat, routing = await _resolve_auto_model(request, request_body)
         request_body.model = model
     else:
@@ -457,10 +459,25 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     # Inject memory context into messages before dispatching
     config = getattr(request.app.state, "config", None)
     memory_backend = getattr(request.app.state, "memory_backend", None)
+    # Fork de Javi: la memoria (hechos y fragmentos del almacén de
+    # conocimiento) son datos personales. Si «auto» ha decidido ir a la nube,
+    # no se inyecta: el usuario no ha elegido mandar nada fuera. Si eligió a
+    # mano un modelo de la nube, se mantiene el comportamiento de siempre (la
+    # memoria viaja con la petición): es una decisión explícita suya, y
+    # ``security/data_boundary_audit.py`` ya avisa de esa combinación.
+    memory_blocked_for_cloud = bool(
+        auto_routed
+        and routing.get("where") == "nube"
+        and config is not None
+        and config.agent.context_from_memory
+    )
+    if memory_blocked_for_cloud:
+        routing["reason"] = f"{routing.get('reason', '')} (sin memoria personal)"
     if (
         config is not None
         and config.agent.context_from_memory
         and request_body.messages
+        and not memory_blocked_for_cloud
     ):
         try:
             from openjarvis.tools.storage.context import ContextConfig, inject_context

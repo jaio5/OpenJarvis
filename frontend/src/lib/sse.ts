@@ -13,6 +13,11 @@ export interface ChatRequest {
   think?: boolean;
   /** Fork de Javi: chat dentro de un proyecto (instrucciones + archivos). */
   project_id?: string;
+  /**
+   * Fork de Javi: algún mensaje del historial tuvo adjuntos (imágenes o
+   * documentos). «auto» lo trata como privado y no va a la nube.
+   */
+  has_attachments?: boolean;
 }
 
 export async function* streamChat(
@@ -68,6 +73,8 @@ export async function* streamResearch(
   query: string,
   model?: string,
   signal?: AbortSignal,
+  /** Fork de Javi: proyecto del chat (en uno privado no se usa la nube). */
+  projectId?: string,
 ): AsyncGenerator<ResearchEvent> {
   // /api/research is mounted at the server root — strip any trailing /v1
   // from the base so configurations like "http://host:8000/v1" still resolve.
@@ -75,7 +82,11 @@ export async function* streamResearch(
   const response = await fetch(`${base}/api/research`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ query, ...(model ? { model } : {}) }),
+    body: JSON.stringify({
+      query,
+      ...(model ? { model } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
+    }),
     signal,
   });
 

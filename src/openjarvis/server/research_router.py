@@ -336,6 +336,84 @@ class ResearchRequest(BaseModel):
     model: Optional[str] = Field(
         default=None, description="Preferred planner model for this request."
     )
+    # Fork de Javi: proyecto del chat. En un proyecto privado no se acepta un
+    # modelo de la nube (la misma regla que /v1/chat/completions).
+    project_id: Optional[str] = Field(
+        default=None, description="Proyecto del chat (regla de privacidad)."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fork de Javi: privacidad (proyecto privado y «auto»)
+# ---------------------------------------------------------------------------
+
+
+class PrivateCloudModelError(RuntimeError):
+    """Se pidió un modelo de la nube para investigar en un proyecto privado."""
+
+
+def _private_cloud_message(model: str) -> str:
+    return (
+        f"Este proyecto es privado: Deep Research no puede usar modelos en la "
+        f"nube ({model}). Elige un modelo local o «auto»."
+    )
+
+
+def _project_is_private(project_id: Optional[str]) -> bool:
+    """Fork de Javi: proyecto privado (si no se puede leer, se asume que sí)."""
+    if not project_id:
+        return False
+    try:
+        from openjarvis.server.projects_router import is_private
+
+        return is_private(project_id)
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "research: no se pudo leer si el proyecto %s es privado; "
+            "lo trato como privado",
+            project_id,
+            exc_info=True,
+        )
+        return True
+
+
+def _resolve_auto_planner(
+    request_model: str,
+    active_model: str,
+    active_engine: InferenceEngine | None,
+) -> tuple[str, str]:
+    """Fork de Javi: cambia «auto» por un modelo local concreto.
+
+    Deep Research manda al planificador fragmentos del almacén de
+    conocimiento (correos, documentos, notas): son datos personales, igual
+    que la memoria del chat. Por eso «auto» aquí SIEMPRE se resuelve a un
+    modelo local, en cualquier proyecto, y no solo en los privados: la nube
+    solo se usa si el usuario la elige a mano. Además, antes «auto» llegaba
+    tal cual al motor, que no sabe servirlo.
+    """
+    from openjarvis.server import auto_model
+
+    auto = auto_model.AUTO_MODEL_ID
+    if request_model.strip() != auto and active_model.strip() != auto:
+        return request_model, active_model
+    installed: List[str] = []
+    if active_engine is not None:
+        try:
+            installed = [str(m) for m in active_engine.list_models()]
+        except Exception:  # noqa: BLE001
+            logger.warning("research: no se pudo listar modelos", exc_info=True)
+    fallback = "" if active_model.strip() == auto else active_model
+    if auto_model.is_cloud_id(fallback):
+        fallback = ""
+    local = auto_model.local_fallback(installed, fallback)
+    if local == auto:
+        local = ""
+    if request_model.strip() == auto:
+        request_model = local
+    if active_model.strip() == auto:
+        active_model = local
+    logger.info("research: «auto» -> %s (local)", local or "(por defecto)")
+    return request_model, active_model
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +460,7 @@ async def _stream_research(
     active_engine_key: str = "",
     active_model: str = "",
     request_model: str = "",
+    private_project: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Drive ResearchAgent on a worker thread; yield SSE frames as they land.
 
@@ -402,6 +481,22 @@ async def _stream_research(
             loop.call_soon_threadsafe(queue.put_nowait, event)
 
         config = load_config()
+        # Fork de Javi: «auto» -> modelo local, y en un proyecto privado se
+        # rechaza un modelo de la nube (también si lo fija [deep_research]).
+        request_model, active_model = await asyncio.to_thread(
+            _resolve_auto_planner, request_model, active_model, active_engine
+        )
+        if private_project:
+            from openjarvis.server.auto_model import is_cloud_id
+
+            _key, planned = _resolve_planner_config(
+                config,
+                active_engine_key=active_engine_key,
+                active_model=active_model,
+                request_model=request_model,
+            )
+            if is_cloud_id(planned):
+                raise PrivateCloudModelError(_private_cloud_message(planned))
         engine_key, engine, model = _build_planner_engine(
             config,
             active_engine=active_engine,
@@ -428,6 +523,12 @@ async def _stream_research(
             clarify_handler=lambda question: _WEB_CLARIFY_RESPONSE,
             on_event=on_event,
         )
+    except PrivateCloudModelError as exc:
+        # Fork de Javi: mensaje claro, sin el prefijo técnico.
+        logger.info("research: %s", exc)
+        yield _sse({"type": "error", "message": str(exc)})
+        yield _sse({"type": "done", "usage": {}})
+        return
     except Exception as exc:  # noqa: BLE001
         logger.exception("research: setup failed before agent could run: %s", exc)
         yield _sse(
@@ -580,6 +681,7 @@ async def research(req: ResearchRequest, request: Request) -> StreamingResponse:
     active_engine_key = str(getattr(request.app.state, "engine_name", "") or "")
     if active_engine is not None and not active_engine_key:
         active_engine_key = str(getattr(active_engine, "engine_id", "") or "")
+    private = await asyncio.to_thread(_project_is_private, req.project_id)
     return StreamingResponse(
         _stream_research(
             req.query,
@@ -587,6 +689,7 @@ async def research(req: ResearchRequest, request: Request) -> StreamingResponse:
             active_engine_key=active_engine_key,
             active_model=active_model,
             request_model=req.model or "",
+            private_project=private,
         ),
         media_type="text/event-stream",
         headers={

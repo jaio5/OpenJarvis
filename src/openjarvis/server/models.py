@@ -60,6 +60,9 @@ class ChatCompletionRequest(BaseModel):
     think: Optional[bool] = None
     # Fork de Javi: chat dentro de un proyecto (projects_router.py).
     project_id: Optional[str] = None
+    # Fork de Javi: el cliente indica que algún mensaje del historial tuvo
+    # adjuntos (imágenes o documentos). «auto» lo trata como privado.
+    has_attachments: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------

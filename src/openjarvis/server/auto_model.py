@@ -572,6 +572,7 @@ def decide(
     fallback: str = "",
     has_images: bool = False,
     has_documents: bool = False,
+    has_attachments: bool = False,
     private_project: bool = False,
     to_agent: bool = False,
     cloud_unavailable_reason: str = "",
@@ -584,6 +585,13 @@ def decide(
     ``[roles]`` que nombre un modelo de la nube). ``has_images`` mira toda la
     conversación (privacidad); ``last_has_images``, solo el último mensaje
     (elige el modelo de visión). Si no se da, vale lo mismo que ``has_images``.
+
+    Fork de Javi: ``has_attachments`` es el indicador que manda el cliente
+    cuando algún mensaje del historial tuvo adjuntos. Hace falta porque el
+    cliente solo reenvía las imágenes con su propio mensaje y el texto de los
+    documentos puede haberse recortado de su caché: sin él, un turno posterior
+    de un chat con adjuntos podría acabar en la nube. No sustituye a
+    ``has_images``/``has_documents``, que el servidor sigue comprobando.
     """
     if last_has_images is None:
         last_has_images = has_images
@@ -592,6 +600,8 @@ def decide(
         privacy = "documentos adjuntos"
     elif has_images:
         privacy = "imágenes adjuntas"
+    elif has_attachments:
+        privacy = "adjuntos en la conversación"
     elif private_project:
         privacy = "proyecto privado"
     local = [m for m in installed if not is_cloud_id(m)]
