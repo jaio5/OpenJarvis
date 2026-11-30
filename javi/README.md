@@ -16,6 +16,9 @@ Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
 | Botón «Pensar»: razonamiento del modelo, plegado en la respuesta | `engine/_base.py` (`THINK_MODE`), `Chat/MessageBubble.tsx` |
 | Artefactos: panel lateral con vista previa de HTML, SVG, mermaid, markdown y código (iframe aislado y sin red) | `frontend/src/lib/artifacts.ts`, `Chat/ArtifactPanel.tsx`, `javi/SOUL.md` |
 | Proyectos: instrucciones y archivos propios; los chats del proyecto los reciben | `server/projects_router.py`, `frontend/src/pages/ProjectPage.tsx` |
+| Chats guardados en el servidor (con caché local), editar y regenerar con versiones ← 1/2 →, renombrar, buscar dentro de los mensajes y exportar a Markdown | `server/conversations_router.py`, `frontend/src/lib/useChatSender.ts`, `lib/branches.ts`, `lib/conversation-sync.ts` |
+| `auto` manda lo difícil a OpenCode Go (sección `[cloud]` de `model_roles.toml`) y lo demás a local; nunca a la nube con adjuntos, en proyectos privados ni con la memoria personal; etiqueta del modelo que respondió | `server/auto_model.py` (`decide`), `Chat/XRayFooter.tsx` |
+| Conectores OAuth (Spotify, Google, Strava) abren el navegador del sistema, con «Copiar enlace», cuenta atrás y «Cancelar» | `connectors/oauth_session.py`, `frontend/src/lib/openExternal.ts`, `components/connectors/OAuthPanels.tsx` |
 | Conectores MCP desde Ajustes (añadir, probar, importar de OpenCode), con recarga en caliente y aprobación en la campana | `server/mcp_routes.py`, `mcp/app_store.py`, `components/McpConnectors.tsx` |
 
 ## Instalar
