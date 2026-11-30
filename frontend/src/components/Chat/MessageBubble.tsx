@@ -14,10 +14,19 @@ import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
 import { splitThink } from '../../lib/message-text';
+import {
+  mightContainArtifact,
+  parseArtifacts,
+  textWithoutArtifacts,
+  type ArtifactIndex,
+} from '../../lib/artifacts';
+import { ArtifactCard } from './ArtifactCard';
 
 interface Props {
   message: ChatMessage;
   isLive?: boolean;
+  /** Fork de Javi: versiones de los artefactos de la conversación (para la etiqueta «v2»). */
+  artifactIndex?: ArtifactIndex;
 }
 
 function getTextContent(node: any): string {
@@ -171,11 +180,26 @@ function UserAttachments({ message }: { message: ChatMessage }) {
   );
 }
 
-export function MessageBubble({ message, isLive = false }: Props) {
+export function MessageBubble({ message, isLive = false, artifactIndex }: Props) {
   const isUser = message.role === 'user';
 
   const split = useMemo(() => splitThink(message.content), [message.content]);
   const cleanContent = split.answer;
+
+  // Fork de Javi: artefactos. Se trocea la respuesta en texto y tarjetas; el
+  // texto sin artefactos es lo que se copia y se lee en voz alta.
+  const segments = useMemo(
+    () =>
+      !isUser && mightContainArtifact(cleanContent)
+        ? parseArtifacts(cleanContent, { idPrefix: message.id })
+        : null,
+    [isUser, cleanContent, message.id],
+  );
+  const hasArtifacts = segments?.some((s) => s.kind === 'artifact') ?? false;
+  const plainText = useMemo(
+    () => (hasArtifacts && segments ? textWithoutArtifacts(segments) : cleanContent),
+    [hasArtifacts, segments, cleanContent],
+  );
 
   // Build a ref→source lookup once per render. Memoized so the rehype plugin
   // identity stays stable until the source list actually changes.
@@ -192,6 +216,21 @@ export function MessageBubble({ message, isLive = false }: Props) {
     if (sourcesMap.size > 0) base.push([rehypeCitations, { sources: sourcesMap }]);
     return base;
   }, [sourcesMap]);
+
+  const renderMarkdown = (text: string, key?: string) => (
+    <div className="prose max-w-none" key={key}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={rehypePlugins}
+        components={{
+          ...autoDirComponents,
+          pre: CodeBlockPre,
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
 
   if (isUser) {
     return (
@@ -243,26 +282,30 @@ export function MessageBubble({ message, isLive = false }: Props) {
       )}
 
       {/* Assistant message */}
-      {cleanContent && (
-        <div className="prose max-w-none">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkMath]}
-            rehypePlugins={rehypePlugins}
-            components={{
-              ...autoDirComponents,
-              pre: CodeBlockPre,
-            }}
-          >
-            {cleanContent}
-          </ReactMarkdown>
-        </div>
-      )}
+      {cleanContent && !hasArtifacts && renderMarkdown(cleanContent)}
+
+      {/* Fork de Javi: respuesta con artefactos (texto + tarjetas en orden) */}
+      {hasArtifacts &&
+        segments?.map((seg, i) => {
+          if (seg.kind === 'text') return renderMarkdown(seg.text, `t${i}`);
+          const ordinal = segments.slice(0, i).filter((s) => s.kind === 'artifact').length;
+          const indexed = artifactIndex?.byMessage.get(message.id)?.[ordinal];
+          const total = artifactIndex?.byId.get(seg.artifact.id)?.length ?? 1;
+          return (
+            <ArtifactCard
+              key={`a${i}`}
+              artifact={seg.artifact}
+              version={indexed?.version ?? 1}
+              totalVersions={Math.max(total, indexed?.version ?? 1)}
+            />
+          );
+        })}
 
       {/* Footer: copy + read aloud + x-ray */}
       <div className="flex items-center gap-2 mt-1.5">
-        <CopyMessageButton content={cleanContent} />
+        <CopyMessageButton content={plainText} />
         {!isUser && !isLive && (
-          <SpeakMessageButton messageId={message.id} content={cleanContent} />
+          <SpeakMessageButton messageId={message.id} content={plainText} />
         )}
       </div>
       <XRayFooter
