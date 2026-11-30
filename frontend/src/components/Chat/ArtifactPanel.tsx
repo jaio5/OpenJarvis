@@ -22,6 +22,7 @@ import {
   artifactTypeLabel,
   fenceCode,
   svgDocument,
+  withSandboxCsp,
   type ArtifactVersion,
 } from '../../lib/artifacts';
 import {
@@ -43,7 +44,7 @@ function IframePreview({ doc, title }: { doc: string; title: string }) {
       title={title}
       // NUNCA añadir allow-same-origin: el contenido viene del modelo.
       sandbox="allow-scripts"
-      srcDoc={doc}
+      srcDoc={withSandboxCsp(doc)}
       className="w-full h-full block"
       style={{ border: 'none', background: '#ffffff' }}
     />

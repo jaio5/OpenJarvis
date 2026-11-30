@@ -121,6 +121,9 @@ class TestThink:
             ]
 
         with respx.mock:
+            respx.post("http://ollama.test/api/show").mock(
+                return_value=httpx.Response(200, json={"capabilities": ["thinking"]})
+            )
             route = respx.post("http://ollama.test/api/chat").mock(
                 return_value=httpx.Response(200, text=body)
             )

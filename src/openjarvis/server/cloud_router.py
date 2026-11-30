@@ -7,6 +7,7 @@ httpx directly so no cloud SDK packages are required.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -340,6 +341,10 @@ async def stream_local(
     # Fork de Javi: el razonamiento solo se activa con "Pensar" (THINK_MODE)
     # y llega envuelto en <think>…</think> para que la interfaz lo pliegue.
     think = THINK_MODE.get()
+    if think:
+        from openjarvis.engine.ollama import supports_thinking
+
+        think = await asyncio.to_thread(supports_thinking, _ollama_host(), model)
     payload = {
         "model": model,
         "messages": _to_ollama_msgs(messages),

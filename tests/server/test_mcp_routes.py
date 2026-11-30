@@ -236,7 +236,10 @@ class TestMasking:
 
 
 class TestReload:
-    def test_hot_reload_swaps_agent_tools(self, app, client, loaded):
+    def test_hot_reload_swaps_agent_tools(self, app, client, loaded, monkeypatch):
+        from openjarvis.mcp import app_store
+
+        monkeypatch.setattr(app_store, "CLOSE_DELAY", 0)
         agent = app.state.agent
         res = client.post("/v1/mcp/servers", json=STDIO)
         reload = res.json()["reload"]

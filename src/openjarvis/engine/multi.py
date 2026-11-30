@@ -89,6 +89,17 @@ class MultiEngine(InferenceEngine):
                 if key == "cloud":
                     logger.info("Routing cloud model %r to cloud engine", model)
                     return eng
+        # Fork de Javi: un modelo de OpenCode sin lista (clave caducada, sin
+        # red) debe decir por qué, no listar todos los modelos conocidos.
+        if model.startswith(_FALLBACK_PREFIXES):
+            for key, eng in self._engines:
+                owns = getattr(eng, "owns", None)
+                if callable(owns) and owns(model):
+                    reason = getattr(eng, "last_error", "") or "sin modelos"
+                    raise EngineConnectionError(f"OpenCode ({key}): {reason}")
+            raise EngineConnectionError(
+                "OpenCode no está configurado: añade la clave en Ajustes > OpenCode"
+            )
         # Non-cloud models: do NOT silently fall back to cloud. A transient
         # vLLM outage during a long agentic run would otherwise route every
         # call to cloud, producing confusing "invalid model ID" errors

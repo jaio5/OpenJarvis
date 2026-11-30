@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import uuid
 import weakref
@@ -32,6 +33,18 @@ from openjarvis.server.models import (
 )
 
 router = APIRouter()
+
+
+_DOC_RE = re.compile(r"<documento(?:\s[^>]*)?>[\s\S]*?</documento>\s*", re.IGNORECASE)
+
+
+def strip_documents(text: Any) -> str:
+    """Fork de Javi: la pregunta sin los documentos adjuntos.
+
+    Clasificar, buscar en proyectos/memoria y guardar en memoria deben
+    usar lo que escribió el usuario, no 100.000 caracteres de un PDF.
+    """
+    return _DOC_RE.sub("", text if isinstance(text, str) else str(text or "")).strip()
 
 
 def _to_messages(chat_messages) -> list[Message]:
@@ -222,7 +235,7 @@ def _apply_project_context(request_body, *, add_identity: bool, app_config=None)
     query = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
-            query = m.content
+            query = strip_documents(m.content)
             break
     text = build_project_prompt(request_body.project_id, query)
     if not text:
@@ -241,7 +254,7 @@ def _mark_action_request(request_body) -> None:
     query = ""
     for m in reversed(request_body.messages or []):
         if m.role == "user" and m.content:
-            query = m.content if isinstance(m.content, str) else str(m.content)
+            query = strip_documents(m.content)
             break
     if auto_model.is_action_request(query):
         from openjarvis.tools._stubs import ACTION_REQUEST
@@ -261,7 +274,7 @@ async def _resolve_auto_model(request: Request, request_body) -> tuple[str, bool
     query = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
-            query = m.content if isinstance(m.content, str) else str(m.content)
+            query = strip_documents(m.content)
             break
     engine = request.app.state.engine
     try:
@@ -343,7 +356,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             query_text = ""
             for m in reversed(request_body.messages):
                 if m.role == "user" and m.content:
-                    query_text = m.content
+                    query_text = strip_documents(m.content)
                     break
 
             if query_text:
@@ -398,7 +411,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     query_text_for_complexity = ""
     for m in reversed(request_body.messages):
         if m.role == "user" and m.content:
-            query_text_for_complexity = m.content
+            query_text_for_complexity = strip_documents(m.content)
             break
     if query_text_for_complexity:
         try:
@@ -910,7 +923,7 @@ async def _handle_agent_stream(
     query_text = ""
     for message in reversed(req.messages):
         if message.role == "user" and message.content:
-            query_text = message.content
+            query_text = strip_documents(message.content)
             break
 
     async def generate():
@@ -1034,7 +1047,7 @@ async def _handle_stream_tools(
     query_text = ""
     for _m in reversed(req.messages):
         if _m.role == "user" and _m.content:
-            query_text = _m.content
+            query_text = strip_documents(_m.content)
             break
 
     async def generate():
@@ -1161,7 +1174,7 @@ async def _handle_stream(
     query_text = ""
     for _m in reversed(req.messages):
         if _m.role == "user" and _m.content:
-            query_text = _m.content
+            query_text = strip_documents(_m.content)
             break
 
     # Route directly to the right backend — bypasses engine routing entirely
@@ -1213,7 +1226,15 @@ async def _handle_stream(
                     _inner = getattr(engine, "_inner", engine)
                     if isinstance(_inner, MultiEngine):
                         _routed = _inner._engine_for(model)
-                        if _routed is not None and getattr(_routed, "is_cloud", False):
+                        # Fork de Javi: un motor en la nube que anuncia el
+                        # modelo (OpenCode) es su dueño legítimo; el rescate a
+                        # Ollama es solo para modelos locales mal enrutados.
+                        _owner = _inner.engine_key_for(model)
+                        if (
+                            _routed is not None
+                            and getattr(_routed, "is_cloud", False)
+                            and _owner not in ("opencode", "opencode_go")
+                        ):
                             _use_local_fallback = True
                 except Exception:
                     pass

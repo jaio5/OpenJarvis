@@ -318,6 +318,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                             finish_reason=finish,
                             usage=usage,
                         )
+                tail = tagger.close()
+                if tail:
+                    yield StreamChunk(content=tail)
         except STREAM_TRANSPORT_ERRORS as exc:
             # See ``stream``: transport failures (incl. a mid-stream server
             # disconnect) map to a clean error; the set is kept narrow so

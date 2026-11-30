@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 import httpx
@@ -84,16 +85,30 @@ def refresh_opencode_engines(app: Any) -> dict[str, bool]:
             app.state.engine = multi
         app.state.engine_name = "multi"
 
-    old = {k: e for k, e in multi._engines if k in OPENCODE_ENGINES}
-    multi._engines = [(k, e) for k, e in multi._engines if k not in OPENCODE_ENGINES]
-    multi._engines.extend(fresh.items())
+    old = [e for k, e in multi._engines if k in OPENCODE_ENGINES]
+    # Lista nueva asignada de golpe: un chat en curso nunca ve un estado a
+    # medias. Los motores viejos se cierran más tarde para no cortar un
+    # stream que todavía esté usando su cliente HTTP.
+    multi._engines = [
+        (k, e) for k, e in multi._engines if k not in OPENCODE_ENGINES
+    ] + list(fresh.items())
     multi._refresh_map()
-    for eng in old.values():
+    if old:
+        timer = threading.Timer(_CLOSE_DELAY, _close_all, args=(old,))
+        timer.daemon = True
+        timer.start()
+    return {k: bool(e.list_models()) for k, e in fresh.items()}
+
+
+_CLOSE_DELAY = 600.0  # segundos
+
+
+def _close_all(engines: list) -> None:
+    for eng in engines:
         try:
             eng.close()
         except Exception:  # pragma: no cover - cierre best-effort
             pass
-    return {k: bool(e.list_models()) for k, e in fresh.items()}
 
 
 @router.get("/status")

@@ -173,3 +173,14 @@ describe('utilidades', () => {
     expect(fenceCode('a ```` b', 'md')).toBe('`````md\na ```` b\n`````');
   });
 });
+
+describe('withSandboxCsp (fork de Javi)', () => {
+  it('inserta la CSP dentro de <head> sin romper el doctype', async () => {
+    const { withSandboxCsp, PREVIEW_CSP } = await import('./artifacts');
+    const out = withSandboxCsp('<!doctype html><html><head><title>x</title></head><body></body></html>');
+    expect(out.startsWith('<!doctype html><html><head><meta http-equiv="Content-Security-Policy"')).toBe(true);
+    expect(out).toContain(PREVIEW_CSP);
+    expect(withSandboxCsp('<p>hola</p>')).toMatch(/^<head><meta http-equiv="Content-Security-Policy"/);
+    expect(PREVIEW_CSP).toContain("connect-src 'none'");
+  });
+});

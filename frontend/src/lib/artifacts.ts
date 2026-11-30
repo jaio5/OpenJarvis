@@ -454,6 +454,28 @@ export function fenceCode(code: string, language: string): string {
 }
 
 /** Documento para el iframe de la vista previa de un SVG (o del SVG que genera mermaid). */
+/**
+ * Fork de Javi: CSP propia del iframe de vista previa. El srcdoc hereda la
+ * CSP de la app (que deja conectar a cualquier web); con esto un artefacto
+ * no puede enviar datos de la conversación fuera: ni fetch/XHR/WebSocket,
+ * ni formularios, ni imágenes o recursos remotos (se permiten data: y blob:).
+ */
+export const PREVIEW_CSP =
+  "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; " +
+  "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; " +
+  "form-action 'none'; frame-src 'none'; base-uri 'none'";
+
+export function withSandboxCsp(doc: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`;
+  // El meta debe ir dentro de <head> y antes de cualquier script; meterlo
+  // antes del doctype pondría la página en modo quirks.
+  if (/<head(\s[^>]*)?>/i.test(doc)) return doc.replace(/<head(\s[^>]*)?>/i, (m) => m + meta);
+  if (/<html(\s[^>]*)?>/i.test(doc)) return doc.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${meta}</head>`);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(doc);
+  if (doctype) return doctype[0] + `<head>${meta}</head>` + doc.slice(doctype[0].length);
+  return `<head>${meta}</head>` + doc;
+}
+
 export function svgDocument(svg: string, background = '#ffffff'): string {
   return (
     '<!doctype html><html><head><meta charset="utf-8">' +

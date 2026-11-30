@@ -120,7 +120,7 @@ def normalize(server: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("La URL debe empezar por http:// o https://")
         out["url"] = url
         token = server.get("token")
-        if token:
+        if token and token != MASK:  # un valor enmascarado no es un token
             out["token"] = str(token)
     else:
         out["command"] = command
@@ -370,17 +370,26 @@ def _swap_agent_tools(
         if tool.spec.name not in names:
             names.add(tool.spec.name)
             added.append(tool)
-    tools[:] = kept + added
+    # Listas y dicts nuevos asignados de golpe (no se mutan en sitio) para no
+    # romper a un hilo que los esté recorriendo en ese momento.
+    agent._tools = kept + added
     executor = getattr(agent, "_executor", None)
     ex_tools = getattr(executor, "_tools", None)
     if isinstance(ex_tools, dict):
-        for name, tool in list(ex_tools.items()):
-            if _is_mcp_tool(tool, old_ids):
-                del ex_tools[name]
+        new_ex = {
+            name: tool
+            for name, tool in ex_tools.items()
+            if not _is_mcp_tool(tool, old_ids)
+        }
         for tool in added:
-            ex_tools.setdefault(tool.spec.name, tool)
+            new_ex.setdefault(tool.spec.name, tool)
+        executor._tools = new_ex
     agent._mcp_clients = list(new_clients)
     return True
+
+
+# Segundos antes de cerrar los clientes MCP sustituidos (0 = al momento).
+CLOSE_DELAY = 60.0
 
 
 def _close_all(clients: List[Any]) -> None:
@@ -450,7 +459,15 @@ def reload_app_mcp(app_state: Any) -> Dict[str, Any]:
         swapped = agent is not None and _swap_agent_tools(
             agent, old_tools, new_tools, new_clients
         )
-        _close_all([c for c in old_clients if c not in new_clients])
+        # Cierre diferido: una llamada a herramienta en curso puede seguir
+        # usando el cliente viejo unos segundos.
+        stale = [c for c in old_clients if c not in new_clients]
+        if stale and CLOSE_DELAY <= 0:
+            _close_all(stale)
+        elif stale:
+            timer = threading.Timer(CLOSE_DELAY, _close_all, args=(stale,))
+            timer.daemon = True
+            timer.start()
 
     return {
         "reloaded": True,

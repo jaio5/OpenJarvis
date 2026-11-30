@@ -147,6 +147,28 @@ def _tool_calls_from_text(content: str, tools: Any) -> List[Dict[str, Any]]:
     return calls
 
 
+_THINKING_CACHE: Dict[tuple, bool] = {}
+
+
+def supports_thinking(host: str, model: str) -> bool:
+    """Fork de Javi: si *model* admite ``think`` (capacidad ``thinking``).
+
+    Ollama responde 400 si se pide razonamiento a un modelo que no lo tiene
+    (qwen2.5vl, qwen2.5-coder…). Se consulta ``/api/show`` una vez por modelo.
+    """
+    key = (host, model)
+    if key not in _THINKING_CACHE:
+        try:
+            resp = httpx.post(
+                f"{host.rstrip('/')}/api/show", json={"model": model}, timeout=5.0
+            )
+            caps = (resp.json().get("capabilities") or []) if resp.is_success else []
+            _THINKING_CACHE[key] = "thinking" in caps
+        except (httpx.HTTPError, ValueError):
+            return False  # sin caché: se reintenta en la próxima petición
+    return _THINKING_CACHE[key]
+
+
 @EngineRegistry.register("ollama")
 class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
     """Ollama backend via its native HTTP API."""
@@ -217,6 +239,8 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # the visible content comes back empty.
         # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
         _think = resolve_think(kwargs)
+        if _think and not supports_thinking(self._host, model):
+            _think = False  # p. ej. qwen2.5vl: Ollama da 400 con think=true
         if _think is not None:
             payload["think"] = _think
         if _think:
@@ -354,6 +378,8 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # frontends interpret as a "Load failed" timeout.
         # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
         _think = resolve_think(kwargs)
+        if _think and not supports_thinking(self._host, model):
+            _think = False  # p. ej. qwen2.5vl: Ollama da 400 con think=true
         if _think is not None:
             payload["think"] = _think
         if _think:
@@ -458,6 +484,8 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         }
         # Fork de Javi: "Pensar" por petición (THINK_MODE); por defecto, no.
         _think = resolve_think(kwargs)
+        if _think and not supports_thinking(self._host, model):
+            _think = False  # p. ej. qwen2.5vl: Ollama da 400 con think=true
         if _think is not None:
             payload["think"] = _think
         if _think:
@@ -627,4 +655,4 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         self._close_async_client()
 
 
-__all__ = ["OllamaEngine"]
+__all__ = ["OllamaEngine", "supports_thinking"]

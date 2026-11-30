@@ -13,6 +13,7 @@ import {
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
+import { stripThinkTags } from '../../lib/message-text';
 import {
   buildApiContent,
   documentContext,
@@ -288,7 +289,9 @@ export function InputArea() {
     const apiMessages = currentMessages.map((m) => ({
       role: m.role,
       content: buildApiContent(
-        m.content,
+        // El razonamiento de turnos anteriores no se reenvía: gasta tokens
+        // y enseña al modelo a escribir <think> en la respuesta.
+        m.role === 'assistant' ? stripThinkTags(m.content) : m.content,
         m.contextText,
         m.id === userMsg.id ? images : [],
       ),
