@@ -18,6 +18,20 @@ import type { ManagedAgent } from './api';
 import { listProjects, type Project } from './projects-api';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
+import {
+  activePath,
+  deepestLeaf,
+  resolveLeafId,
+  visibleMessages,
+  withExplicitParents,
+} from './branches';
+import {
+  flushSoon,
+  markDirty,
+  registerSyncHost,
+  scheduleDelete,
+  scheduleSync,
+} from './conversation-sync';
 
 export interface CachedConnector {
   connector_id: string;
@@ -215,6 +229,24 @@ interface AppState {
 
   // Actions: conversations
   loadConversations: () => void;
+  /** Fork de Javi: cambiar el título de un chat. */
+  renameConversation: (id: string, title: string) => void;
+  /** Fork de Javi: enseñar la rama que acaba en `leafId`. */
+  switchBranch: (conversationId: string, leafId: string) => void;
+  /**
+   * Fork de Javi: abrir un chat en un mensaje concreto (resultado de una
+   * búsqueda). Si el mensaje está en otra rama, se cambia a esa rama.
+   */
+  openConversationAt: (conversationId: string, messageId: string) => void;
+  /** Mensaje que la vista debe enseñar y resaltar un momento. */
+  focusMessage: { id: string; nonce: number } | null;
+  clearFocusMessage: () => void;
+  /** Fork de Javi: subir al servidor los cambios de un chat (al terminar una respuesta). */
+  syncConversation: (id: string) => void;
+  /** Fork de Javi: sustituir la caché local por lo que dice el servidor. */
+  applyServerConversations: (convs: Record<string, Conversation>) => void;
+  /** Fork de Javi: borrar todos los chats (también en el servidor). */
+  clearAllConversations: () => void;
   importOverlayConversation: () => Promise<void>;
   /** Fork de Javi: `projectId` crea el chat dentro de un proyecto. */
   createConversation: (model?: string, projectId?: string) => string;
@@ -225,6 +257,11 @@ interface AppState {
   refreshProjects: () => Promise<void>;
   deleteConversation: (id: string) => void;
   loadMessages: (conversationId: string | null) => void;
+  /**
+   * Añade un mensaje a la rama activa. Fork de Javi: si `message.parentId`
+   * viene definido, el mensaje cuelga de ese padre (rama nueva al editar o
+   * regenerar). En ambos casos pasa a ser la hoja activa.
+   */
   addMessage: (conversationId: string, message: ChatMessage) => void;
   updateLastAssistant: (
     conversationId: string,
@@ -307,13 +344,27 @@ export const useAppStore = create<AppState>((set, get) => {
     (a, b) => b.updatedAt - a.updatedAt,
   );
 
+  // Fork de Javi: la sincronización con el servidor lee y escribe la caché
+  // local a través de estas funciones.
+  const sortedList = (store: ConversationStore) =>
+    Object.values(store.conversations).sort((a, b) => b.updatedAt - a.updatedAt);
+  registerSyncHost({
+    readLocal: () => loadConversations().conversations,
+    streamingId: () => {
+      const st = get().streamState;
+      return st.isStreaming ? st.conversationId : null;
+    },
+    applyServerState: (convs) => get().applyServerConversations(convs),
+  });
+
   return {
     conversations: convList,
     activeId: initial.activeId,
     messages:
       initial.activeId && initial.conversations[initial.activeId]
-        ? initial.conversations[initial.activeId].messages
+        ? visibleMessages(initial.conversations[initial.activeId])
         : [],
+    focusMessage: null,
     streamState: INITIAL_STREAM,
 
     models: [],
@@ -339,12 +390,87 @@ export const useAppStore = create<AppState>((set, get) => {
 
     loadConversations: () => {
       const store = loadConversations();
+      const active = store.activeId ? store.conversations[store.activeId] : undefined;
       set({
         conversations: Object.values(store.conversations).sort(
           (a, b) => b.updatedAt - a.updatedAt,
         ),
         activeId: store.activeId,
+        messages: active ? visibleMessages(active) : [],
       });
+    },
+
+    renameConversation: (id: string, title: string) => {
+      const clean = title.trim();
+      if (!clean) return;
+      const store = loadConversations();
+      const conv = store.conversations[id];
+      if (!conv || conv.title === clean) return;
+      conv.title = clean;
+      saveConversations(store);
+      set({ conversations: sortedList(store) });
+      scheduleSync(id);
+    },
+
+    switchBranch: (conversationId: string, leafId: string) => {
+      const st = get().streamState;
+      if (st.isStreaming && st.conversationId === conversationId) return;
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      if (!conv || !conv.messages.some((m) => m.id === leafId)) return;
+      conv.activeLeafId = leafId;
+      saveConversations(store);
+      set({ conversations: sortedList(store) });
+      if (get().activeId === conversationId) set({ messages: visibleMessages(conv) });
+      scheduleSync(conversationId);
+    },
+
+    openConversationAt: (conversationId: string, messageId: string) => {
+      get().selectConversation(conversationId);
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      if (!conv) return;
+      const onPath = visibleMessages(conv).some((m) => m.id === messageId);
+      if (!onPath && conv.messages.some((m) => m.id === messageId)) {
+        get().switchBranch(conversationId, deepestLeaf(conv.messages, messageId));
+      }
+      set({ focusMessage: { id: messageId, nonce: Date.now() } });
+    },
+
+    clearFocusMessage: () => set({ focusMessage: null }),
+
+    syncConversation: (id: string) => {
+      // La lista en memoria no se refresca con cada trozo de la respuesta;
+      // al terminar sí, para que la búsqueda local y la exportación la vean.
+      set({ conversations: sortedList(loadConversations()) });
+      scheduleSync(id);
+    },
+
+    applyServerConversations: (convs: Record<string, Conversation>) => {
+      const store = loadConversations();
+      store.conversations = convs;
+      if (!store.activeId || !convs[store.activeId]) {
+        const latest = sortedList(store)[0];
+        store.activeId = latest ? latest.id : null;
+      }
+      saveConversations(store);
+      const active = store.activeId ? convs[store.activeId] : undefined;
+      set({
+        conversations: sortedList(store),
+        activeId: store.activeId,
+        messages: active ? visibleMessages(active) : [],
+      });
+    },
+
+    clearAllConversations: () => {
+      const store = loadConversations();
+      for (const id of Object.keys(store.conversations)) scheduleDelete(id);
+      try {
+        localStorage.removeItem(CONVERSATIONS_KEY);
+      } catch {
+        // nada
+      }
+      set({ conversations: [], activeId: null, messages: [] });
     },
 
     importOverlayConversation: async () => {
@@ -378,6 +504,7 @@ export const useAppStore = create<AppState>((set, get) => {
             (a, b) => b.updatedAt - a.updatedAt,
           ),
         });
+        scheduleSync(overlay.id);
       } catch {
         // Overlay command unavailable (non-Tauri or no overlay data)
       }
@@ -404,6 +531,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeId: conv.id,
         messages: [],
       });
+      scheduleSync(conv.id);
       return conv.id;
     },
 
@@ -423,7 +551,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const conv = store.conversations[id];
       set({
         activeId: id,
-        messages: conv ? conv.messages : [],
+        messages: conv ? visibleMessages(conv) : [],
       });
     },
 
@@ -438,6 +566,7 @@ export const useAppStore = create<AppState>((set, get) => {
         store.activeId = remaining.length > 0 ? remaining[0] : null;
       }
       saveConversations(store);
+      scheduleDelete(id);
       const convList = Object.values(store.conversations).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
@@ -447,7 +576,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         conversations: convList,
         activeId: store.activeId,
-        messages: activeConv ? activeConv.messages : [],
+        messages: activeConv ? visibleMessages(activeConv) : [],
       });
     },
 
@@ -458,14 +587,22 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       const store = loadConversations();
       const conv = store.conversations[conversationId];
-      set({ messages: conv ? conv.messages : [] });
+      set({ messages: conv ? visibleMessages(conv) : [] });
     },
 
     addMessage: (conversationId: string, message: ChatMessage) => {
       const store = loadConversations();
       const conv = store.conversations[conversationId];
       if (!conv) return;
-      conv.messages.push(message);
+      // Fork de Javi: ramas. El mensaje cuelga del padre indicado o, si no,
+      // de la hoja activa, y pasa a ser la nueva hoja activa.
+      const parentId =
+        message.parentId !== undefined
+          ? message.parentId
+          : resolveLeafId(conv.messages, conv.activeLeafId);
+      conv.messages = withExplicitParents(conv.messages);
+      conv.messages.push({ ...message, parentId });
+      conv.activeLeafId = message.id;
       conv.updatedAt = Date.now();
       if (message.role === 'user' && conv.title === 'New chat') {
         conv.title =
@@ -473,11 +610,12 @@ export const useAppStore = create<AppState>((set, get) => {
           (message.content.length > 50 ? '...' : '');
       }
       saveConversations(store);
+      scheduleSync(conversationId);
       const conversations = Object.values(store.conversations).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
       if (get().activeId === conversationId) {
-        set({ messages: [...conv.messages], conversations });
+        set({ messages: visibleMessages(conv), conversations });
       } else {
         set({ conversations });
       }
@@ -496,7 +634,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const store = loadConversations();
       const conv = store.conversations[conversationId];
       if (!conv) return;
-      const lastMsg = conv.messages[conv.messages.length - 1];
+      // Fork de Javi: la última respuesta de la rama activa.
+      const path = activePath(conv.messages, conv.activeLeafId);
+      const lastMsg = path[path.length - 1];
       if (lastMsg && lastMsg.role === 'assistant') {
         lastMsg.content = content;
         if (toolCalls) lastMsg.toolCalls = toolCalls;
@@ -507,8 +647,10 @@ export const useAppStore = create<AppState>((set, get) => {
         if (researchSources) lastMsg.researchSources = researchSources;
         conv.updatedAt = Date.now();
         saveConversations(store);
+        // Se sube al terminar la respuesta (syncConversation); aquí solo se marca.
+        markDirty(conversationId);
         if (get().activeId === conversationId) {
-          set({ messages: [...conv.messages] });
+          set({ messages: visibleMessages(conv) });
         }
       }
     },
@@ -519,6 +661,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     resetStream: () => {
       set({ streamState: INITIAL_STREAM });
+      // Fork de Javi: lo que quedó pendiente mientras generaba, se sube ya.
+      flushSoon();
     },
 
     // ── Deep Research ─────────────────────────────────────────────

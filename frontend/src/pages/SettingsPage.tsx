@@ -436,6 +436,10 @@ export function SettingsPage() {
           if (data.version === 1) {
             localStorage.setItem('openjarvis-conversations', JSON.stringify(data));
             useAppStore.getState().loadConversations();
+            // Fork de Javi: lo importado también se sube al servidor.
+            for (const id of Object.keys(data.conversations ?? {})) {
+              useAppStore.getState().syncConversation(id);
+            }
             showSaved();
           }
         } catch {}
@@ -452,8 +456,8 @@ export function SettingsPage() {
       setTimeout(() => setConfirmClear(false), 3000);
       return;
     }
-    localStorage.removeItem('openjarvis-conversations');
-    useAppStore.getState().loadConversations();
+    // Fork de Javi: borra también los chats guardados en el servidor.
+    useAppStore.getState().clearAllConversations();
     setConfirmClear(false);
     showSaved();
   };

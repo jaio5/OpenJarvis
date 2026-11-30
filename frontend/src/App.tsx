@@ -13,6 +13,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
+import { initConversationSync } from './lib/conversation-sync';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
@@ -93,6 +94,13 @@ export default function App() {
     if (!setupDone) return;
     fetchServerInfo().then(setServerInfo).catch(() => {});
   }, [setupDone, setServerInfo]);
+
+  // Fork de Javi: sincronizar las conversaciones con el servidor (si no
+  // responde, se sigue con localStorage y se reintenta en segundo plano).
+  useEffect(() => {
+    if (!setupDone) return;
+    void initConversationSync();
+  }, [setupDone]);
 
   // Poll savings and optionally share to Supabase
   useEffect(() => {
