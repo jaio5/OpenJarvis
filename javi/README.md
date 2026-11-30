@@ -14,6 +14,9 @@ Este fork de [open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
 | Modelos en la nube de OpenCode Zen y Go (clave en Ajustes o sesión de OpenCode del PC); `auto` solo los usa si un rol de `model_roles.toml` los nombra, y vuelve a lo local si fallan | `src/openjarvis/engine/opencode.py`, `server/opencode_routes.py` |
 | Adjuntar imágenes y archivos (clip, pegar o arrastrar): imágenes al modelo de visión, PDF/DOCX/texto/código como `<documento>` | `server/attachments_router.py`, `frontend/src/lib/attachments.ts` |
 | Botón «Pensar»: razonamiento del modelo, plegado en la respuesta | `engine/_base.py` (`THINK_MODE`), `Chat/MessageBubble.tsx` |
+| Artefactos: panel lateral con vista previa de HTML, SVG, mermaid, markdown y código (iframe aislado y sin red) | `frontend/src/lib/artifacts.ts`, `Chat/ArtifactPanel.tsx`, `javi/SOUL.md` |
+| Proyectos: instrucciones y archivos propios; los chats del proyecto los reciben | `server/projects_router.py`, `frontend/src/pages/ProjectPage.tsx` |
+| Conectores MCP desde Ajustes (añadir, probar, importar de OpenCode), con recarga en caliente y aprobación en la campana | `server/mcp_routes.py`, `mcp/app_store.py`, `components/McpConnectors.tsx` |
 
 ## Instalar
 
