@@ -370,3 +370,107 @@ def test_oauth_callback_rejects_missing_access_token_without_false_success(
     from openjarvis.connectors.spotify import SpotifyConnector
 
     assert SpotifyConnector().is_connected() is False
+
+
+# ---------------------------------------------------------------------------
+# Fork de Javi: sesión OAuth para la app de escritorio (POST/GET/DELETE
+# /oauth/session). La UI ya no depende de window.open (descartado por
+# WebView2 en Tauri) ni de la redirect URI derivada del host de la API.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def spotify_on_free_port(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
+    import dataclasses
+    import socket
+
+    from openjarvis.connectors.oauth import OAUTH_PROVIDERS
+    from openjarvis.connectors.oauth_session import get_session_manager
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setitem(
+        OAUTH_PROVIDERS,
+        "spotify",
+        dataclasses.replace(OAUTH_PROVIDERS["spotify"], callback_port=port),
+    )
+    yield port
+    get_session_manager().shutdown_all()
+
+
+def test_connector_detail_exposes_exact_redirect_uri(client: TestClient) -> None:
+    setup = client.get("/v1/connectors/spotify").json()["oauth_setup"]
+    assert setup["redirect_uri"] == "http://127.0.0.1:8888/callback"
+    assert setup["redirect_uri"] in setup["setup_hint"]
+    assert setup["has_credentials"] is False
+
+
+def test_oauth_session_without_credentials_returns_400(
+    client: TestClient, spotify_on_free_port: int
+) -> None:
+    resp = client.post("/v1/connectors/spotify/oauth/session")
+    assert resp.status_code == 400
+    assert "Faltan las credenciales" in resp.json()["detail"]
+
+
+def test_oauth_session_lifecycle_for_spotify(
+    client: TestClient, hermetic_connectors: Path, spotify_on_free_port: int
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    import openjarvis.connectors.oauth as oauth_mod
+
+    client.post("/v1/connectors/spotify/connect", json={"code": "id:secret"})
+
+    with patch("openjarvis.core.open_browser") as browser:
+        started = client.post("/v1/connectors/spotify/oauth/session")
+    assert started.status_code == 200, started.text
+    body = started.json()
+    browser.assert_not_called()
+    assert body["status"] == "pending"
+    assert body["redirect_uri"] == f"http://127.0.0.1:{spotify_on_free_port}/callback"
+    query = parse_qs(urlparse(body["auth_url"]).query)
+    assert query["redirect_uri"] == [body["redirect_uri"]]
+    assert body["expires_in"] > 0
+
+    polled = client.get("/v1/connectors/spotify/oauth/session").json()
+    assert polled["session_id"] == body["session_id"]
+
+    fake_tokens = {"access_token": "BQ-real", "refresh_token": "r"}
+    with patch.object(oauth_mod, "_exchange_token", return_value=fake_tokens):
+        cb = httpx.get(
+            body["redirect_uri"],
+            params={"code": "c0de", "state": query["state"][0]},
+            trust_env=False,
+            timeout=10,
+        )
+    assert cb.status_code == 200, cb.text
+
+    final = client.get("/v1/connectors/spotify/oauth/session").json()
+    assert final["status"] == "connected"
+    saved = json.loads((hermetic_connectors / "spotify.json").read_text())
+    assert saved["access_token"] == "BQ-real"
+    listing = client.get("/v1/connectors").json()["connectors"]
+    assert next(c for c in listing if c["connector_id"] == "spotify")["connected"]
+
+
+def test_oauth_session_cancel(
+    client: TestClient, hermetic_connectors: Path, spotify_on_free_port: int
+) -> None:
+    client.post("/v1/connectors/spotify/connect", json={"code": "id:secret"})
+    assert client.post("/v1/connectors/spotify/oauth/session").status_code == 200
+
+    resp = client.delete("/v1/connectors/spotify/oauth/session")
+    assert resp.json() == {"connector_id": "spotify", "cancelled": True}
+    status = client.get("/v1/connectors/spotify/oauth/session").json()["status"]
+    assert status == "cancelled"
+    # Reintentar justo después vuelve a enlazar el puerto sin conflicto.
+    assert client.post("/v1/connectors/spotify/oauth/session").status_code == 200
+
+
+def test_oauth_session_status_404_when_none(client: TestClient) -> None:
+    resp = client.get("/v1/connectors/strava/oauth/session")
+    assert resp.status_code == 404

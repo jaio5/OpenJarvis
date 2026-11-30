@@ -51,6 +51,16 @@ class OAuthProvider:
     # Filenames in ~/.openjarvis/connectors/ to save tokens to
     credential_files: Tuple[str, ...] = ()
 
+    @property
+    def redirect_uri(self) -> str:
+        """Redirect URI exacta del servidor de callback en loopback.
+
+        Fork de Javi: es la única fuente de verdad. La usan la sesión OAuth de
+        la app, el flujo de la CLI y el ``setup_hint`` que ve el usuario, para
+        que la URI registrada en el proveedor y la enviada coincidan siempre.
+        """
+        return f"http://{self.callback_host}:{self.callback_port}{self.callback_path}"
+
 
 # Combined scopes for all Google connectors so a single OAuth consent
 # authorises Drive, Calendar, Contacts, Gmail, and Tasks at once.
@@ -76,7 +86,13 @@ OAUTH_PROVIDERS: Dict[str, OAuthProvider] = {
         token_endpoint="https://oauth2.googleapis.com/token",
         scopes=GOOGLE_ALL_SCOPES,
         setup_url="https://console.cloud.google.com/apis/credentials",
-        setup_hint="Create an OAuth 2.0 Client ID (Desktop app type)",
+        # Fork de Javi: los clientes «Aplicación de escritorio» de Google
+        # aceptan cualquier puerto de loopback, así que no hay que registrar
+        # la redirect URI.
+        setup_hint=(
+            "Crea un ID de cliente OAuth 2.0 de tipo «Aplicación de escritorio» "
+            "(no hace falta registrar ninguna redirect URI)"
+        ),
         extra_auth_params={"access_type": "offline", "prompt": "consent"},
         connector_ids=(
             "gdrive",
@@ -101,7 +117,10 @@ OAUTH_PROVIDERS: Dict[str, OAuthProvider] = {
         token_endpoint="https://www.strava.com/oauth/token",
         scopes=["activity:read_all"],
         setup_url="https://www.strava.com/settings/api",
-        setup_hint="Create an API Application (callback domain: localhost)",
+        setup_hint=(
+            "Crea una API Application y pon como «Authorization Callback "
+            "Domain»: 127.0.0.1"
+        ),
         connector_ids=("strava",),
         credential_files=("strava.json",),
     ),
@@ -112,7 +131,13 @@ OAUTH_PROVIDERS: Dict[str, OAuthProvider] = {
         token_endpoint="https://accounts.spotify.com/api/token",
         scopes=["user-read-recently-played"],
         setup_url="https://developer.spotify.com/dashboard",
-        setup_hint=("Create an app, add redirect URI: http://127.0.0.1:8888/callback"),
+        # Fork de Javi: Spotify ya no admite «localhost» como redirect (sí
+        # 127.0.0.1) y exige que coincida carácter a carácter con
+        # ``OAuthProvider.redirect_uri``.
+        setup_hint=(
+            "Crea una app en el panel de desarrolladores de Spotify y añade "
+            "esta Redirect URI exacta: http://127.0.0.1:8888/callback"
+        ),
         callback_port=8888,
         token_auth="basic",
         connector_ids=("spotify",),
@@ -505,16 +530,22 @@ def run_oauth_flow(
         time.sleep(1)
 
     server = HTTPServer(("127.0.0.1", port), _CallbackHandler)
-    server.timeout = 120  # 2 minute timeout
+    # Fork de Javi: ``server.timeout`` solo limita cada ``handle_request``;
+    # el bucle original volvía a llamar indefinidamente y el «timeout de 2
+    # minutos» no llegaba nunca. Ahora hay un plazo global real.
+    import time as _time
+
+    deadline = _time.monotonic() + 120
+    server.timeout = 1
 
     # Open the consent page in the user's default browser
     open_browser(auth_url)
 
-    # Wait for the callback (blocking, with per-request timeout)
-    while not auth_code and not error:
-        server.handle_request()
-
-    server.server_close()
+    try:
+        while not auth_code and not error and _time.monotonic() < deadline:
+            server.handle_request()
+    finally:
+        server.server_close()
 
     if error:
         raise RuntimeError(f"OAuth authorization failed: {error[0]}")
@@ -619,11 +650,17 @@ def _wait_for_callback_code(
     time.sleep(0.3)
 
     server = HTTPServer((host, port), _Handler)
-    server.timeout = timeout
+    # Fork de Javi: plazo global real (antes ``timeout`` solo afectaba a cada
+    # ``handle_request`` y el bucle no terminaba nunca si no llegaba el
+    # callback, dejando el puerto ocupado).
+    deadline = time.monotonic() + timeout
+    server.timeout = min(1.0, float(timeout))
 
-    while not auth_code and not error:
-        server.handle_request()
-    server.server_close()
+    try:
+        while not auth_code and not error and time.monotonic() < deadline:
+            server.handle_request()
+    finally:
+        server.server_close()
 
     if error:
         raise RuntimeError(f"OAuth authorization denied: {error[0]}")
@@ -695,20 +732,8 @@ def run_connector_oauth(
             f"Set them up at: {provider.setup_url}"
         )
 
-    redirect_uri = (
-        f"http://{provider.callback_host}:{provider.callback_port}"
-        f"{provider.callback_path}"
-    )
-
-    # Build auth URL
-    params: Dict[str, str] = {
-        "client_id": client_id,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": " ".join(provider.scopes),
-        **provider.extra_auth_params,
-    }
-    auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
+    redirect_uri = provider.redirect_uri
+    auth_url = build_provider_auth_url(provider, client_id)
 
     # Open browser and wait for callback
     open_browser(auth_url)
@@ -718,7 +743,43 @@ def run_connector_oauth(
         path=provider.callback_path,
     )
 
-    # Exchange code for tokens
+    return exchange_and_save_provider_tokens(
+        provider, code, client_id, client_secret, redirect_uri
+    )
+
+
+def build_provider_auth_url(
+    provider: OAuthProvider,
+    client_id: str,
+    *,
+    redirect_uri: Optional[str] = None,
+    state: Optional[str] = None,
+) -> str:
+    """Construye la URL de consentimiento de *provider* (Fork de Javi)."""
+    params: Dict[str, str] = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri or provider.redirect_uri,
+        "response_type": "code",
+        "scope": " ".join(provider.scopes),
+        **provider.extra_auth_params,
+    }
+    if state:
+        params["state"] = state
+    return f"{provider.auth_endpoint}?{urlencode(params)}"
+
+
+def exchange_and_save_provider_tokens(
+    provider: OAuthProvider,
+    code: str,
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+) -> Dict[str, Any]:
+    """Canjea *code* y guarda el token en todos los ficheros del proveedor.
+
+    Fork de Javi: lógica compartida por la CLI y la sesión OAuth de la app.
+    Devuelve la respuesta cruda del proveedor.
+    """
     tokens = _exchange_token(provider, code, client_id, client_secret, redirect_uri)
     access_token = require_access_token(tokens)
 

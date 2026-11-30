@@ -68,6 +68,8 @@ import { listConnectors, connectSource } from '../lib/connectors-api';
 import type { ToolCallInfo } from '../types';
 import { ToolCallCard } from '../components/Chat/ToolCallCard';
 import { getAgentSchedule, normalizeAgentSchedule } from '../lib/agent-schedule';
+// Fork de Javi: window.open no abre nada en la app de escritorio (WebView2).
+import { openExternal } from '../lib/openExternal';
 
 // ---------------------------------------------------------------------------
 // Status helpers
@@ -2742,7 +2744,7 @@ function SendBlueWizard({
             <span style={{ fontSize: 12, fontWeight: 600 }}>Create a SendBlue account</span>
           </div>
           <button
-            onClick={() => window.open('https://dashboard.sendblue.com/company-signup', '_blank')}
+            onClick={() => void openExternal('https://dashboard.sendblue.com/company-signup')}
             style={{ ...btnPrimary, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 6 }}
           >
             Open SendBlue signup {'\u2192'}

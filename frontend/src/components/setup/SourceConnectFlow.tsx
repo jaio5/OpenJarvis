@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Circle,
@@ -8,8 +8,9 @@ import {
   Loader2,
 } from 'lucide-react';
 import { SOURCE_CATALOG } from '../../types/connectors';
-import { connectSource, getConnector } from '../../lib/connectors-api';
-import { getBase } from '../../lib/api';
+import { connectSource, runOAuthFlow, OAuthCancelledError } from '../../lib/connectors-api';
+import { OAuthPendingPanel } from '../connectors/OAuthPanels';
+import type { OAuthPendingInfo } from '../connectors/OAuthPanels';
 import type { ConnectRequest, ConnectorMeta } from '../../types/connectors';
 
 // ---------------------------------------------------------------------------
@@ -151,47 +152,62 @@ function OAuthPanel({
   onSkip: () => void;
   isConnecting: boolean;
 }) {
+  // Fork de Javi: mismo flujo que Fuentes de datos (navegador del sistema,
+  // enlace copiable, plazo y «Cancelar»). Antes se usaba window.open, que en
+  // la app de escritorio no abre nada, y un sondeo de 3 minutos sin salida.
+  const [pending, setPending] = useState<OAuthPendingInfo | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
-  const startOAuth = () => {
-    // Open the server's OAuth start endpoint which redirects to the provider
-    const oauthUrl = `${getBase()}/v1/connectors/${encodeURIComponent(connectorId)}/oauth/start`;
-    window.open(oauthUrl, '_blank', 'width=600,height=700');
+  const startOAuth = async () => {
+    const controller = new AbortController();
+    abortRef.current = controller;
     setWaiting(true);
-
-    // Poll for connection status
-    const interval = setInterval(async () => {
-      try {
-        const info = await getConnector(connectorId);
-        if (info.connected) {
-          clearInterval(interval);
-          setWaiting(false);
-          onConnect({});
-        }
-      } catch {
-        // ignore polling errors
-      }
-    }, 2000);
-
-    // Stop polling after 3 minutes
-    setTimeout(() => {
-      clearInterval(interval);
+    setError('');
+    try {
+      await runOAuthFlow(connectorId, {
+        signal: controller.signal,
+        onSession: (session, browserOpened) => setPending({
+          connectorId,
+          providerName: displayName,
+          authUrl: session.auth_url,
+          browserOpened,
+          expiresAt: session.expires_at,
+        }),
+      });
+      onConnect({});
+    } catch (err) {
+      setError(err instanceof OAuthCancelledError
+        ? 'Autorización cancelada.'
+        : err instanceof Error ? err.message : 'La autorización falló.');
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setPending(null);
       setWaiting(false);
-    }, 180000);
+    }
   };
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {waiting
-          ? `Waiting for ${displayName} authorization... Complete it in the browser window.`
-          : `Connect your ${displayName} account with one click.`}
+          ? `Completa la autorización de ${displayName} en el navegador.`
+          : `Conecta tu cuenta de ${displayName}.`}
       </p>
+      {error && (
+        <p className="text-xs" style={{ color: 'var(--color-error)' }}>{error}</p>
+      )}
       {waiting ? (
-        <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-accent)' }}>
-          <Loader2 size={16} className="animate-spin" />
-          Waiting for authorization...
-        </div>
+        pending ? (
+          <OAuthPendingPanel info={pending} onCancel={() => abortRef.current?.abort()} />
+        ) : (
+          <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-accent)' }}>
+            <Loader2 size={16} className="animate-spin" />
+            Preparando la autorización…
+          </div>
+        )
       ) : (
         <button
           onClick={startOAuth}

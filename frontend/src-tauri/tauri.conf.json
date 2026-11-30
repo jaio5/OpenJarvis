@@ -63,6 +63,9 @@
         "https://github.com/jaio5/OpenJarvis/releases/download/desktop-latest/latest.json"
       ]
     },
+    "shell": {
+      "open": "https?://[^\\s]+"
+    },
     "deep-link": {
       "desktop": {
         "schemes": [

@@ -154,31 +154,119 @@ describe('connectors-api sends the Bearer auth header', () => {
     expect(authHeaderSent()).toBe('Bearer sk-local-123');
   });
 
-  it('OAuth polling waits for a real connected state before resolving', async () => {
+});
+
+// Fork de Javi: flujo OAuth por sesión (sin window.open, con cancelación).
+describe('runOAuthFlow', () => {
+  const session = (status: string, extra: Record<string, unknown> = {}) => ({
+    session_id: 's1',
+    connector_id: 'spotify',
+    provider: 'spotify',
+    status,
+    error: null,
+    auth_url: 'https://accounts.spotify.com/authorize?client_id=cid&state=x',
+    redirect_uri: 'http://127.0.0.1:8888/callback',
+    expires_at: Date.now() / 1000 + 300,
+    expires_in: 300,
+    ...extra,
+  });
+
+  function calls(): Array<[string, string]> {
+    return fetchMock.mock.calls.map(([url, init]) => [
+      String(url),
+      (init as RequestInit | undefined)?.method ?? 'GET',
+    ]);
+  }
+
+  it('opens the auth URL externally, shows it, and resolves once connected', async () => {
     vi.useFakeTimers();
-    const open = vi.fn();
-    vi.stubGlobal('window', { open });
     try {
       fetchMock
-        .mockResolvedValueOnce(okJson({ connected: false }))
-        .mockResolvedValueOnce(okJson({ connected: true }));
-      const { startServerOAuth } = await freshConnectorsApi();
+        .mockResolvedValueOnce(okJson(session('pending')))
+        .mockResolvedValueOnce(okJson(session('pending')))
+        .mockResolvedValueOnce(okJson(session('connected')));
+      const { runOAuthFlow } = await freshConnectorsApi();
+      const openUrl = vi.fn(async () => false);
+      const onSession = vi.fn();
 
       let resolved = false;
-      const flow = startServerOAuth('spotify').then(() => {
+      const flow = runOAuthFlow('spotify', { openUrl, onSession, pollIntervalMs: 1000 }).then(() => {
         resolved = true;
       });
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(1000);
       expect(resolved).toBe(false);
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(1000);
       await flow;
 
       expect(resolved).toBe(true);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(open).toHaveBeenCalledOnce();
+      expect(openUrl).toHaveBeenCalledWith(session('pending').auth_url);
+      // Aunque el navegador no se abra, la UI recibe el enlace para copiarlo.
+      expect(onSession).toHaveBeenCalledWith(expect.objectContaining({ auth_url: session('pending').auth_url }), false);
+      expect(authHeaderSent()).toBe('Bearer sk-local-123');
+      expect(calls()[0]).toEqual([expect.stringContaining('/v1/connectors/spotify/oauth/session'), 'POST']);
+      expect(calls().some(([, m]) => m === 'DELETE')).toBe(false);
     } finally {
       vi.useRealTimers();
-      vi.unstubAllGlobals();
     }
+  });
+
+  it('cancelling aborts the poll and releases the backend session', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockResolvedValueOnce(okJson(session('pending')))
+        .mockResolvedValue(okJson({ cancelled: true }));
+      const { runOAuthFlow, OAuthCancelledError } = await freshConnectorsApi();
+      const controller = new AbortController();
+      const flow = runOAuthFlow('spotify', { signal: controller.signal, openUrl: async () => true });
+      const outcome = flow.catch((err) => err);
+      await vi.advanceTimersByTimeAsync(10);
+      controller.abort();
+      const err = await outcome;
+
+      expect(err).toBeInstanceOf(OAuthCancelledError);
+      expect(calls().at(-1)).toEqual([expect.stringContaining('/oauth/session'), 'DELETE']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('surfaces the provider error (e.g. a redirect URI mismatch)', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockResolvedValueOnce(okJson(session('pending')))
+        .mockResolvedValueOnce(okJson(session('error', { error: 'INVALID_CLIENT: Invalid redirect URI' })))
+        .mockResolvedValue(okJson({ cancelled: false }));
+      const { runOAuthFlow } = await freshConnectorsApi();
+      const outcome = runOAuthFlow('spotify', { openUrl: async () => true, pollIntervalMs: 500 }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      const err = await outcome;
+      expect((err as Error).message).toContain('Invalid redirect URI');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up after the session expiry instead of spinning forever', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockResolvedValueOnce(okJson(session('pending', { expires_in: 2 })))
+        .mockResolvedValue(okJson(session('pending', { expires_in: 0 })));
+      const { runOAuthFlow } = await freshConnectorsApi();
+      const outcome = runOAuthFlow('spotify', { openUrl: async () => true, pollIntervalMs: 500, graceMs: 0 }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(3000);
+      const err = await outcome;
+      expect((err as Error).message).toMatch(/agotó el tiempo/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports the backend detail when credentials are missing', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Faltan las credenciales de la app de Spotify.' }), { status: 400 }));
+    const { runOAuthFlow } = await freshConnectorsApi();
+    await expect(runOAuthFlow('spotify', { openUrl: async () => true })).rejects.toThrow('Faltan las credenciales');
   });
 });
