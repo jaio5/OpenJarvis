@@ -380,6 +380,12 @@ class BaseAgent(ABC):
         pattern where the opening ``<think>`` is absent and the response
         begins directly with reasoning text followed by ``</think>``.
         """
+        # Fork de Javi: con "Pensar" activado el usuario quiere ver el
+        # razonamiento; la interfaz lo pliega y la memoria lo descarta.
+        from openjarvis.engine._base import THINK_MODE
+
+        if THINK_MODE.get() and "</think>" in text.lower():
+            return text.strip()
         # Full <think>...</think> blocks
         text = re.sub(
             r"<think>.*?</think>\s*",
